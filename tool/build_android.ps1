@@ -5,9 +5,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$fvm = 'C:\Users\bigbu\Tools\fvm\fvm.exe'
-if (-not (Test-Path -LiteralPath $fvm)) {
-    $fvm = (Get-Command fvm -ErrorAction Stop).Source
+$flutter = 'C:\Users\bigbu\fvm\versions\stable\bin\flutter.bat'
+if (-not (Test-Path -LiteralPath $flutter)) {
+    $flutter = (Get-Command flutter -ErrorAction Stop).Source
 }
 
 $driveLetter = @('R', 'Q', 'P', 'N', 'M') |
@@ -22,11 +22,11 @@ if ($LASTEXITCODE -ne 0) { throw "Could not map temporary build drive ${driveLet
 try {
     Push-Location $mappedRoot
     try {
-        & $fvm flutter clean
+        & $flutter clean
         if ($LASTEXITCODE -ne 0) { throw 'flutter clean failed.' }
-        & $fvm flutter pub get
+        & $flutter pub get
         if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed.' }
-        & $fvm flutter build apk "--$($Configuration.ToLowerInvariant())"
+        & $flutter build apk "--$($Configuration.ToLowerInvariant())"
         if ($LASTEXITCODE -ne 0) { throw "Android $Configuration APK build failed." }
     }
     finally {
