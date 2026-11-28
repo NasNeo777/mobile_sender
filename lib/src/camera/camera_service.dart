@@ -330,9 +330,11 @@ class CameraService extends ChangeNotifier {
     if (resolveResolutionPreset(preset) == null) {
       throw ArgumentError.value(preset, 'preset', '未知分辨率档位');
     }
-    if (_resolution == preset && isReady) return;
-    _resolution = preset;
-    await _queueCameraOperation(_openCamera);
+    await _queueCameraOperation(() async {
+      if (_resolution == preset && isReady) return;
+      _resolution = preset;
+      await _openCamera();
+    });
   }
 
   /// Records the capture direction. The sensor always delivers a landscape
@@ -344,14 +346,12 @@ class CameraService extends ChangeNotifier {
   /// the direction changes. Without reopening it the size would keep
   /// describing the previous direction.
   Future<void> setOrientation(AppOrientation orientation) async {
-    if (_orientation == orientation) return;
-    _orientation = orientation;
-    notifyListeners();
-    // The camera is not open yet while the app starts, so there is nothing
-    // to reopen then.
-    if (isReady) {
-      await _queueCameraOperation(_openCamera);
-    }
+    await _queueCameraOperation(() async {
+      if (_orientation == orientation) return;
+      _orientation = orientation;
+      notifyListeners();
+      if (isReady) await _openCamera();
+    });
   }
 
   Future<void> setFlash(String mode) async {

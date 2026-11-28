@@ -144,7 +144,10 @@ class _CameraHomePageState extends State<CameraHomePage>
   /// Drives the same path as the on-screen orientation button.
   Future<void> _requestOrientation(AppOrientation orientation) async {
     await widget.onOrientationRequest(orientation);
-    await _syncCameraOrientation();
+    await WidgetsBinding.instance.endOfFrame;
+    // Use the requested value. widget.orientation can still refer to the old
+    // widget while the parent's setState is waiting for a frame.
+    await _camera.setOrientation(orientation);
   }
 
   /// Asks the computer to save the frame it is currently showing. The
