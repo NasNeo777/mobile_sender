@@ -1,0 +1,25 @@
+name: ant_mobile_camera_sender
+description: Android and iOS camera sender for Ant Mobile Camera.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.11.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  camera: ^0.12.1
+  device_info_plus: ^13.3.0
+  flutter_webrtc: ^1.7.0
+  material_ui: ^1.11.1
+  shared_preferences: ^2.5.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+

@@ -1,0 +1,24 @@
+# Flutter/Dart
+.dart_tool/
+.fvm/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+
+# Android/iOS generated and local files
+android/.gradle/
+android/local.properties
+android/key.properties
+ios/Flutter/ephemeral/
+ios/Pods/
+ios/.symlinks/
+
+# IDE and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+

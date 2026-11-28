@@ -1,0 +1,11 @@
+# 手机端协议摘要
+
+- 协议版本：`1.0`
+- UDP 发现端口：`45888`
+- WebSocket 控制地址：`ws://设备地址:45889/control`
+- 发现请求类型：`ant.discovery.request`
+- 发现响应类型：`ant.discovery.response`
+- 控制命令：`device.getCapabilities`、`camera.switch`、`camera.setResolution`、`camera.capture`、`camera.setFlash`、`stream.start`、`stream.stop`、`ping`
+
+手机不实现 `camera.setZoom`。每次初始化摄像头后都重新把倍率固定到 `1.0x`。
+
