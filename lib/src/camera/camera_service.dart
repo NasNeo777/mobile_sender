@@ -57,19 +57,25 @@ ResolutionPreset? resolveResolutionPreset(String name) {
 
 /// Asks the platform which sizes the cameras of this device support and turns
 /// them into presets the app and the receiver can use.
+Future<void> loadDeviceResolutionPresets() async {
+  final formats = await CameraFormatsService.supportedResolutions();
+  final presets = buildResolutionPresets(formats);
+  resolutionPresets
+    ..clear()
+    ..addAll(presets);
+}
+
+/// Turns the sizes the camera reports into the presets the app offers.
 ///
 /// A camera reports a long tail of odd sizes, most of them only small steps
 /// apart and many of them not meant for video at all. Only the standard
-/// video levels are kept, and for every level the largest size the device
-/// really supports wins. The result is a short list that reads the way
-/// people expect, with only sizes the camera can really deliver.
-Future<void> loadDeviceResolutionPresets() async {
-  final formats = await CameraFormatsService.supportedResolutions();
-  if (formats.isEmpty) {
-    resolutionPresets.clear();
-    return;
-  }
-
+/// video levels are kept, and for every level the size that fits the screen
+/// best wins. The result is a short list that reads the way people expect,
+/// with only sizes the camera can really deliver.
+///
+/// The list comes back from the smallest to the largest level, so the buttons
+/// on the receiver read from small to large.
+List<ResolutionPreset> buildResolutionPresets(List<CameraFormat> formats) {
   final presets = <ResolutionPreset>[];
   for (final level in _standardLevels) {
     // The sizes of this level the camera really has. The sensor frame is
@@ -97,9 +103,7 @@ Future<void> loadDeviceResolutionPresets() async {
     presets.add(ResolutionPreset(level.name, best.width, best.height));
   }
 
-  resolutionPresets
-    ..clear()
-    ..addAll(presets);
+  return presets;
 }
 
 /// How close a size is to the 16 by 9 shape, as a number that grows when the
