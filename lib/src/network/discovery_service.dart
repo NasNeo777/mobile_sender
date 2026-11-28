@@ -15,17 +15,40 @@ class DiscoveryService {
   /// Returns the usable IPv4 addresses currently assigned to the phone.
   static Future<List<String>> localIpv4Addresses() async {
     final addresses = <String>{};
-    for (final interface in await NetworkInterface.list(
+    final interfaces = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
       includeLoopback: false,
-    )) {
+      includeLinkLocal: false,
+    );
+    for (final interface in interfaces) {
       for (final address in interface.addresses) {
-        if (!address.isLoopback && !address.address.startsWith('169.254.')) {
-          addresses.add(address.address);
+        final value = address.address.split('%').first;
+        if (address.isLoopback ||
+            value == InternetAddress.anyIPv4.address ||
+            value.startsWith('169.254.')) {
+          continue;
         }
+        addresses.add(value);
       }
     }
-    return addresses.toList()..sort();
+    return addresses.toList()..sort((left, right) {
+      final leftPrivate = _isPrivateIpv4(left);
+      final rightPrivate = _isPrivateIpv4(right);
+      if (leftPrivate != rightPrivate) return leftPrivate ? -1 : 1;
+      return left.compareTo(right);
+    });
+  }
+
+  /// Keeps Wi-Fi/hotspot addresses ahead of public or carrier addresses in
+  /// the UI. All usable addresses are still returned as a fallback.
+  static bool _isPrivateIpv4(String value) {
+    final octets = value.split('.').map(int.tryParse).toList();
+    if (octets.length != 4 || octets.any((part) => part == null)) return false;
+    final first = octets[0]!;
+    final second = octets[1]!;
+    return first == 10 ||
+        (first == 172 && second >= 16 && second <= 31) ||
+        (first == 192 && second == 168);
   }
 
   Future<void> start() async {

@@ -121,6 +121,7 @@ class _CameraHomePageState extends State<CameraHomePage>
   ControlServer? _control;
   String _status = '正在准备摄像头';
   String _localIp = '正在获取 IP…';
+  Timer? _ipRefreshTimer;
 
   /// The message shown right under the save button after it was used.
   String? _saveNotice;
@@ -131,6 +132,14 @@ class _CameraHomePageState extends State<CameraHomePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _camera.addListener(_refresh);
+    // IP discovery is independent from camera and server startup. Starting it
+    // here prevents an unrelated camera/bind failure from leaving the label at
+    // “正在获取 IP…”, and also catches Wi-Fi that becomes ready moments later.
+    unawaited(_refreshLocalIp());
+    _ipRefreshTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_refreshLocalIp()),
+    );
     unawaited(_start());
   }
 
@@ -211,7 +220,6 @@ class _CameraHomePageState extends State<CameraHomePage>
       await control.start();
       _discovery = discovery;
       _control = control;
-      await _refreshLocalIp();
       _setStatus('等待 Windows 连接');
     } on Object catch (error) {
       _setStatus('摄像头不可用 · $error');
@@ -233,14 +241,16 @@ class _CameraHomePageState extends State<CameraHomePage>
     try {
       final addresses = await DiscoveryService.localIpv4Addresses();
       if (mounted) {
-        setState(
-          () => _localIp = addresses.isEmpty
-              ? '未取得局域网 IP'
-              : addresses.join('  ·  '),
-        );
+        final value = addresses.isEmpty
+            ? '未取得局域网 IP · 请检查 Wi-Fi'
+            : addresses.join('  ·  ');
+        if (value != _localIp) setState(() => _localIp = value);
       }
-    } on Object {
-      if (mounted) setState(() => _localIp = '未取得局域网 IP');
+    } on Object catch (error) {
+      if (mounted) {
+        final value = 'IP 获取失败 · ${error.runtimeType}';
+        if (value != _localIp) setState(() => _localIp = value);
+      }
     }
   }
 
@@ -255,6 +265,7 @@ class _CameraHomePageState extends State<CameraHomePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _ipRefreshTimer?.cancel();
     _camera.removeListener(_refresh);
     unawaited(_discovery?.stop());
     unawaited(_control?.stop());
