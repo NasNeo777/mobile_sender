@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -99,7 +98,7 @@ class CameraService extends ChangeNotifier {
     }
     if (_lens == lens && isReady) return;
     final track = _requireTrack();
-    await track.switchCamera();
+    await Helper.switchCamera(track);
     _lens = lens;
     if (!hasFlash) _flashMode = 'off';
     await _enforceFixedOptics(track);

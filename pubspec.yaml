@@ -9,7 +9,6 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  camera: ^0.12.1
   device_info_plus: ^13.3.0
   flutter_webrtc: ^1.7.0
   material_ui: ^1.11.1
@@ -19,7 +18,16 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
 
 flutter:
   uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: assets/brand/app-icon-master.png
+  adaptive_icon_background: "#111418"
+  adaptive_icon_foreground: assets/brand/app-icon-foreground.png
+  remove_alpha_ios: true
 

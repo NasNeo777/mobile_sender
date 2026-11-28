@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:camera/camera.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'src/camera/camera_service.dart';
@@ -20,8 +20,16 @@ class AntCameraApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'Ant Mobile Camera',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff0f766e)),
+        themeMode: ThemeMode.dark,
+        darkTheme: ThemeData(
+          brightness: Brightness.dark,
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xff2aae9b),
+            surface: Color(0xff111418),
+            onSurface: Color(0xfff4f5f3),
+            error: Color(0xffff6b62),
+          ),
+          scaffoldBackgroundColor: const Color(0xff080a0c),
           useMaterial3: true,
         ),
         home: const CameraHomePage(),
@@ -39,7 +47,7 @@ class _CameraHomePageState extends State<CameraHomePage> with WidgetsBindingObse
   final CameraService _camera = CameraService();
   DiscoveryService? _discovery;
   ControlServer? _control;
-  String _status = '正在启动…';
+  String _status = '正在准备摄像头';
 
   @override
   void initState() {
@@ -59,19 +67,21 @@ class _CameraHomePageState extends State<CameraHomePage> with WidgetsBindingObse
       await control.start();
       _discovery = discovery;
       _control = control;
-      _setStatus('等待 Windows 连接 · ${identity.name}');
+      _setStatus('等待 Windows 连接');
     } on Object catch (error) {
-      _setStatus('启动失败：$error');
+      _setStatus('摄像头不可用 · $error');
     }
   }
 
   void _setStatus(String value) {
-    if (!mounted) return;
-    setState(() => _status = value);
+    if (mounted) setState(() => _status = value);
   }
 
   void _refresh() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      if (_camera.isStreaming) _status = '正在传送画面';
+    });
   }
 
   @override
@@ -93,49 +103,157 @@ class _CameraHomePageState extends State<CameraHomePage> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Colors.black,
-        body: SafeArea(
-          child: Column(
-            children: [
-              Expanded(child: _buildPreview()),
-              Container(
-                width: double.infinity,
-                color: const Color(0xff101828),
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(_status, style: const TextStyle(color: Colors.white)),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${_camera.lens.name} · ${_camera.resolution.name} · 固定 1.0x',
-                      style: const TextStyle(color: Color(0xff98a2b3)),
-                    ),
-                  ],
-                ),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            _buildPreview(),
+            const _PreviewShade(),
+            SafeArea(
+              minimum: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _TopBar(streaming: _camera.isStreaming),
+                  const Spacer(),
+                  _StatusPanel(
+                    status: _status,
+                    streaming: _camera.isStreaming,
+                    lens: _camera.lens,
+                    resolution: _camera.resolution.name,
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
 
   Widget _buildPreview() {
-    final controller = _camera.controller;
-    if (controller == null || !controller.value.isInitialized) {
-      return Center(
-        child: Text(
-          _camera.error ?? '正在初始化摄像头…',
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.white70),
+    if (!_camera.isReady) {
+      return ColoredBox(
+        color: const Color(0xff080a0c),
+        child: Center(
+          child: Semantics(
+            label: _camera.error ?? '正在初始化摄像头',
+            child: const SizedBox.square(
+              dimension: 28,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
         ),
       );
     }
-    return Center(
-      child: AspectRatio(
-        aspectRatio: controller.value.aspectRatio,
-        child: CameraPreview(controller),
-      ),
+    return RTCVideoView(
+      _camera.renderer,
+      mirror: _camera.lens == 'front',
+      objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
     );
   }
 }
 
+class _PreviewShade extends StatelessWidget {
+  const _PreviewShade();
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                const Color(0xff080a0c).withValues(alpha: 0.62),
+                Colors.transparent,
+                const Color(0xff080a0c).withValues(alpha: 0.82),
+              ],
+              stops: const [0, 0.38, 1],
+            ),
+          ),
+        ),
+      );
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({required this.streaming});
+
+  final bool streaming;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: const BoxDecoration(color: Color(0xfff4f5f3), shape: BoxShape.circle),
+            child: const Icon(Icons.center_focus_strong_rounded, size: 18, color: Color(0xff111418)),
+          ),
+          const SizedBox(width: 10),
+          const Text('Ant Camera', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            decoration: BoxDecoration(
+              color: const Color(0xff111418).withValues(alpha: 0.82),
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  streaming ? Icons.circle : Icons.circle_outlined,
+                  size: 10,
+                  color: streaming ? const Color(0xff49c8b5) : const Color(0xffa4a9ad),
+                ),
+                const SizedBox(width: 7),
+                Text(streaming ? '直播中' : '待机', style: const TextStyle(fontSize: 13)),
+              ],
+            ),
+          ),
+        ],
+      );
+}
+
+class _StatusPanel extends StatelessWidget {
+  const _StatusPanel({
+    required this.status,
+    required this.streaming,
+    required this.lens,
+    required this.resolution,
+  });
+
+  final String status;
+  final bool streaming;
+  final String lens;
+  final String resolution;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 17),
+        decoration: BoxDecoration(
+          color: const Color(0xff111418).withValues(alpha: 0.94),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xff34393e)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(status, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            Text(
+              '${lens == 'front' ? '前置镜头' : '后置镜头'}  ·  ${_resolutionLabel(resolution)}  ·  固定 1.0×',
+              style: const TextStyle(fontSize: 14, color: Color(0xffb4b9bd)),
+            ),
+            if (!streaming) ...[
+              const SizedBox(height: 5),
+              const Text('保持此页面开启，Windows 会自动发现本机。', style: TextStyle(fontSize: 13, color: Color(0xff868d92))),
+            ],
+          ],
+        ),
+      );
+
+  static String _resolutionLabel(String value) => switch (value) {
+        'low' => '低分辨率',
+        'max' => '最高分辨率',
+        _ => '推荐分辨率',
+      };
+}

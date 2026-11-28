@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:camera/camera.dart';
-
 import '../camera/camera_service.dart';
 import '../protocol/protocol.dart';
 
@@ -89,8 +87,8 @@ class ControlServer {
         return cameraService.capabilities();
       case CommandTypes.switchCamera:
         final lens = switch (payload['lens']) {
-          'front' => CameraLensDirection.front,
-          'back' => CameraLensDirection.back,
+          'front' => 'front',
+          'back' => 'back',
           _ => throw const FormatException('lens 必须是 front 或 back。'),
         };
         await cameraService.setLens(lens);
@@ -114,8 +112,14 @@ class ControlServer {
       case CommandTypes.ping:
         return {'receivedAt': DateTime.now().toUtc().toIso8601String()};
       case CommandTypes.startStream:
+        final offer = payload['sdp'] as String?;
+        if (offer == null || offer.isEmpty) {
+          throw const FormatException('缺少 WebRTC offer SDP。');
+        }
+        return cameraService.startStream(offer);
       case CommandTypes.stopStream:
-        throw UnsupportedError('视频推流将在第二阶段启用。');
+        await cameraService.stopStream();
+        return {'streaming': false};
       default:
         throw UnsupportedError('不支持的命令：$type');
     }
@@ -124,7 +128,6 @@ class ControlServer {
   String _errorCode(Object error) => switch (error) {
         FormatException() => 'protocol.payload.invalid',
         UnsupportedError() => 'protocol.command.unsupported',
-        CameraException() => 'camera.operation.failed',
         StateError() => 'camera.state.invalid',
         _ => 'internal.error',
       };
