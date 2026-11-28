@@ -19,6 +19,41 @@ import AVFoundation
     AntCameraFormats.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )
+
+    // The screen is kept awake while the phone is streaming.
+    AntKeepAwake.register(
+      messenger: engineBridge.applicationRegistrar.messenger()
+    )
+  }
+}
+
+/// Keeps the screen awake while the phone is streaming.
+///
+/// The screen timeout would pause the camera capture and break the stream, so
+/// the idle timer is disabled while the stream runs.
+enum AntKeepAwake {
+
+  private static let channelName = "com.ant.mobilecamera/ant_keep_awake"
+
+  static func register(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: channelName, binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "setKeepAwake":
+        let enabled = (call.arguments as? Bool) ?? false
+        // The idle timer has to be touched on the main thread.
+        if Thread.isMainThread {
+          UIApplication.shared.isIdleTimerDisabled = enabled
+        } else {
+          DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = enabled
+          }
+        }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 }
 

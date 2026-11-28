@@ -9,5 +9,7 @@ class MainActivity : FlutterActivity() {
         // The camera formats are read through a channel of this app, because
         // flutter_webrtc does not expose them.
         flutterEngine.plugins.add(AntCameraFormatsPlugin())
+        // The screen is kept awake while the phone is streaming.
+        flutterEngine.plugins.add(AntKeepAwakePlugin())
     }
 }

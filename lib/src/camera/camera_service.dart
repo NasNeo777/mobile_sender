@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../app_orientation.dart';
+import '../platform/keep_awake_service.dart';
 import 'camera_formats_service.dart';
 
 /// A resolution the camera can be asked for. The size is the size the sensor
@@ -410,9 +411,11 @@ class CameraService extends ChangeNotifier {
           state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
         _isStreaming = false;
       }
+      // The screen stays awake while the stream runs and dims again once the
+      // stream is gone.
+      _setKeepAwake(_isStreaming);
       notifyListeners();
     };
-
     await peer.setRemoteDescription(RTCSessionDescription(offerSdp, 'offer'));
     final answer = await peer.createAnswer({'offerToReceiveAudio': false});
     await peer.setLocalDescription(answer);
@@ -429,6 +432,8 @@ class CameraService extends ChangeNotifier {
       await peer.close();
       await peer.dispose();
     }
+    // The stream is gone, so the screen may dim again.
+    _setKeepAwake(false);
     notifyListeners();
   }
 
@@ -521,6 +526,14 @@ class CameraService extends ChangeNotifier {
     if (hadTrack) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
+  }
+
+  /// Tells the platform whether the screen should stay awake.
+  ///
+  /// The call is fired and forgotten, because the screen flag does not change
+  /// the state of the stream and the camera must not wait for it.
+  void _setKeepAwake(bool enabled) {
+    unawaited(KeepAwakeService.setEnabled(enabled));
   }
 
   Future<void> close() async {
