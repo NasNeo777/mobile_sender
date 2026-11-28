@@ -9,6 +9,7 @@ coverage/
 
 # Android/iOS generated and local files
 android/.gradle/
+android/.kotlin/
 android/local.properties
 android/key.properties
 ios/Flutter/ephemeral/
