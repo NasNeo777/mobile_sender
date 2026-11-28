@@ -152,6 +152,7 @@ class CameraService extends ChangeNotifier {
   MediaStream? _localStream;
   MediaStreamTrack? _videoTrack;
   RTCPeerConnection? _peerConnection;
+  String _senderPolicyStatus = 'not configured';
   String _resolution = '1080p';
   AppOrientation _orientation = AppOrientation.portrait;
   String _lens = 'back';
@@ -392,9 +393,9 @@ class CameraService extends ChangeNotifier {
       'sdpSemantics': 'unified-plan',
     });
     _peerConnection = peer;
+    _senderPolicyStatus = 'waiting for SDP negotiation';
     for (final track in stream.getTracks()) {
-      final sender = await peer.addTrack(track, stream);
-      if (track.kind == 'video') await _preferImageQuality(sender);
+      await peer.addTrack(track, stream);
     }
 
     final gatheringComplete = Completer<void>();
@@ -419,6 +420,11 @@ class CameraService extends ChangeNotifier {
     await peer.setRemoteDescription(RTCSessionDescription(offerSdp, 'offer'));
     final answer = await peer.createAnswer({'offerToReceiveAudio': false});
     await peer.setLocalDescription(answer);
+    // Encodings may be empty before SDP negotiation. Configure the actual
+    // negotiated sender and report whether the platform accepted the budget.
+    for (final sender in await peer.getSenders()) {
+      if (sender.track?.kind == 'video') await _preferImageQuality(sender);
+    }
     await gatheringComplete.future.timeout(const Duration(seconds: 5), onTimeout: () {});
     final local = await peer.getLocalDescription();
     return {'type': local?.type ?? 'answer', 'sdp': local?.sdp ?? answer.sdp};
@@ -453,6 +459,7 @@ class CameraService extends ChangeNotifier {
     return {
       'streaming': _isStreaming,
       'sampledAt': DateTime.now().toUtc().toIso8601String(),
+      'senderPolicy': _senderPolicyStatus,
       'reports': [
         for (final report in reports)
           if (types.contains(report.type))
@@ -472,7 +479,9 @@ class CameraService extends ChangeNotifier {
   Future<void> _preferImageQuality(RTCRtpSender sender) async {
     // The bitrate follows the requested resolution so the picture is not the
     // first thing the encoder gives up when the resolution goes up.
-    final pixels = _preferredWidth * _preferredHeight;
+    final pixels = _captureWidth > 0 && _captureHeight > 0
+        ? _captureWidth * _captureHeight
+        : _preferredWidth * _preferredHeight;
     // Bits per pixel per FRAME must include the target frame rate. The old
     // formula omitted it and capped even 4K at the 2 Mbps lower clamp.
     // This is an upper budget, not a forced network send rate: WebRTC still
@@ -483,6 +492,10 @@ class CameraService extends ChangeNotifier {
     ).toInt();
     try {
       final parameters = sender.parameters;
+      if (parameters.encodings == null || parameters.encodings!.isEmpty) {
+        _senderPolicyStatus = 'not applied: negotiated encodings unavailable';
+        return;
+      }
       parameters.degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION;
       for (final encoding in parameters.encodings ?? <RTCRtpEncoding>[]) {
         encoding
@@ -493,8 +506,10 @@ class CameraService extends ChangeNotifier {
           ..priority = RTCPriorityType.high
           ..networkPriority = RTCPriorityType.high;
       }
-      await sender.setParameters(parameters);
-    } on Object {
+      final accepted = await sender.setParameters(parameters);
+      _senderPolicyStatus = 'maxBitrate=$bitrate, maxFramerate=30, maintainResolution, accepted=$accepted';
+    } on Object catch (error) {
+      _senderPolicyStatus = 'not applied: $error';
       // Vendor WebRTC stacks may reject bitrate overrides. The camera
       // constraints still preserve the requested resolution preference.
     }

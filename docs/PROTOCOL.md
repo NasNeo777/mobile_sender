@@ -11,3 +11,7 @@
 
 手机不实现 `camera.setZoom`。每次初始化摄像头后都重新把倍率固定到 `1.0x`。
 
+`device.getCapabilities` 的 `supportsStreamStats: true` 表示支持 `stream.stats`。
+该命令返回发送、采集、远端接收反馈和候选连接的 WebRTC 统计，以及
+`senderPolicy`（码率预算与平台是否接受）。统计不包含 IP 地址或 ICE 凭据。
+
