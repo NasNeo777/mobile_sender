@@ -11,6 +11,7 @@ abstract final class CommandTypes {
   static const String setFlash = 'camera.setFlash';
   static const String startStream = 'stream.start';
   static const String stopStream = 'stream.stop';
+  static const String streamStats = 'stream.stats';
   static const String ping = 'ping';
 }
 

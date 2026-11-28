@@ -437,6 +437,38 @@ class CameraService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<Map<String, Object?>> streamStats() async {
+    final peer = _peerConnection;
+    if (peer == null) return {'streaming': false, 'reports': <Object>[]};
+    const types = {'outbound-rtp', 'remote-inbound-rtp', 'media-source', 'candidate-pair'};
+    const fields = {
+      'kind', 'mediaType', 'framesPerSecond', 'frames', 'framesEncoded',
+      'framesSent', 'frameWidth', 'frameHeight', 'totalEncodeTime',
+      'bytesSent', 'packetsSent', 'retransmittedPacketsSent', 'packetsLost',
+      'fractionLost', 'jitter', 'roundTripTime', 'currentRoundTripTime',
+      'availableOutgoingBitrate', 'targetBitrate', 'qualityLimitationReason',
+      'encoderImplementation', 'powerEfficientEncoder', 'state', 'nominated',
+    };
+    final reports = await peer.getStats();
+    return {
+      'streaming': _isStreaming,
+      'sampledAt': DateTime.now().toUtc().toIso8601String(),
+      'reports': [
+        for (final report in reports)
+          if (types.contains(report.type))
+            {
+              'id': report.id,
+              'type': report.type,
+              'timestamp': report.timestamp,
+              'values': {
+                for (final entry in report.values.entries)
+                  if (fields.contains(entry.key)) entry.key.toString(): entry.value,
+              },
+            },
+      ],
+    };
+  }
+
   Future<void> _preferImageQuality(RTCRtpSender sender) async {
     // The bitrate follows the requested resolution so the picture is not the
     // first thing the encoder gives up when the resolution goes up.
@@ -483,6 +515,7 @@ class CameraService extends ChangeNotifier {
         'flashMode': _flashMode,
         'streaming': _isStreaming,
         'videoCodecs': const ['VP8'],
+        'supportsStreamStats': true,
       };
 
   MediaStreamTrack _requireTrack() {

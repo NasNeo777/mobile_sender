@@ -160,6 +160,8 @@ class ControlServer {
     switch (type) {
       case CommandTypes.capabilities:
         return cameraService.capabilities();
+      case CommandTypes.streamStats:
+        return cameraService.streamStats();
       case CommandTypes.switchCamera:
         final lens = switch (payload['lens']) {
           'front' => 'front',
