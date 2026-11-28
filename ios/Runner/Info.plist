@@ -26,14 +26,14 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSCameraUsageDescription</key>
-	<string>用于把本机摄像头画面传送到已连接的 Windows 设备。</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>用于在局域网中发现并连接 Ant Mobile Camera Windows 接收端。</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_antcamera._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>用于把本机摄像头画面传送到已连接的 Windows 设备。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于在局域网中发现并连接 Ant Mobile Camera Windows 接收端。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
