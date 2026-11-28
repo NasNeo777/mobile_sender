@@ -252,8 +252,8 @@ class _StatusPanel extends StatelessWidget {
       );
 
   static String _resolutionLabel(String value) => switch (value) {
-        'low' => '低分辨率',
-        'max' => '最高分辨率',
-        _ => '推荐分辨率',
+        'low' => '720p',
+        'max' => '4K',
+        _ => '1080p',
       };
 }

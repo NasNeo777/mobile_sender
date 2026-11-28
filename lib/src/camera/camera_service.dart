@@ -48,9 +48,9 @@ class CameraService extends ChangeNotifier {
     await _disposeLocalStream();
 
     final size = switch (_resolution) {
-      ResolutionChoice.low => (width: 640, height: 480),
-      ResolutionChoice.recommended => (width: 1280, height: 720),
-      ResolutionChoice.max => (width: 1920, height: 1080),
+      ResolutionChoice.low => (width: 1280, height: 720),
+      ResolutionChoice.recommended => (width: 1920, height: 1080),
+      ResolutionChoice.max => (width: 3840, height: 2160),
     };
     try {
       final stream = await navigator.mediaDevices.getUserMedia({
@@ -151,7 +151,8 @@ class CameraService extends ChangeNotifier {
     });
     _peerConnection = peer;
     for (final track in stream.getTracks()) {
-      await peer.addTrack(track, stream);
+      final sender = await peer.addTrack(track, stream);
+      if (track.kind == 'video') await _preferImageQuality(sender);
     }
 
     final gatheringComplete = Completer<void>();
@@ -188,6 +189,31 @@ class CameraService extends ChangeNotifier {
       await peer.dispose();
     }
     notifyListeners();
+  }
+
+  Future<void> _preferImageQuality(RTCRtpSender sender) async {
+    final bitrate = switch (_resolution) {
+      ResolutionChoice.low => 4 * 1000 * 1000,
+      ResolutionChoice.recommended => 8 * 1000 * 1000,
+      ResolutionChoice.max => 20 * 1000 * 1000,
+    };
+    try {
+      final parameters = sender.parameters;
+      parameters.degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION;
+      for (final encoding in parameters.encodings ?? <RTCRtpEncoding>[]) {
+        encoding
+          ..maxBitrate = bitrate
+          ..minBitrate = bitrate ~/ 4
+          ..maxFramerate = 30
+          ..scaleResolutionDownBy = 1.0
+          ..priority = RTCPriorityType.high
+          ..networkPriority = RTCPriorityType.high;
+      }
+      await sender.setParameters(parameters);
+    } on Object {
+      // Vendor WebRTC stacks may reject bitrate overrides. The camera
+      // constraints still preserve the requested resolution preference.
+    }
   }
 
   Map<String, Object?> capabilities() => {
