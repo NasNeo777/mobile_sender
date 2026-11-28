@@ -231,7 +231,24 @@ class CameraService extends ChangeNotifier {
   Future<void> _openCamera() async {
     _error = null;
     notifyListeners();
-    await stopStream();
+    RTCRtpSender? retainedSender;
+    final peer = _peerConnection;
+    if (peer != null && _isStreaming) {
+      try {
+        for (final sender in await peer.getSenders()) {
+          if (sender.track?.kind == 'video') {
+            retainedSender = sender;
+            await sender.replaceTrack(null);
+            break;
+          }
+        }
+      } on Object {
+        retainedSender = null;
+      }
+    }
+    // Keep ICE/DTLS and congestion-control history across camera restarts.
+    // Unsupported replaceTrack platforms fall back to the previous reconnect.
+    if (retainedSender == null) await stopStream();
     await _disposeLocalStream();
 
     // The camera sensor always produces a landscape frame and picks the best
@@ -261,6 +278,14 @@ class CameraService extends ChangeNotifier {
       renderer.srcObject = stream;
       _updateCaptureSize(track);
       await _enforceFixedOptics(track);
+      if (retainedSender != null) {
+        try {
+          await retainedSender.replaceTrack(track);
+          await _preferImageQuality(retainedSender);
+        } on Object {
+          await stopStream();
+        }
+      }
     } on Object catch (error) {
       _error = error.toString();
       rethrow;
