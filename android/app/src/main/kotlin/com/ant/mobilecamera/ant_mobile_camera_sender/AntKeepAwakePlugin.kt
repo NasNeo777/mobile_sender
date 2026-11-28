@@ -3,6 +3,8 @@ package com.ant.mobilecamera.ant_mobile_camera_sender
 import android.app.Activity
 import android.view.WindowManager
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -13,8 +15,11 @@ import io.flutter.plugin.common.MethodChannel
  * the window is told to stay on while the stream runs. The flag is set on
  * the window of the activity, so it is dropped as soon as the activity goes
  * away.
+ *
+ * The activity is reached through ActivityAware, because the engine binding
+ * only carries the application context.
  */
-class AntKeepAwakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+class AntKeepAwakePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler {
 
     private companion object {
         const val CHANNEL = "com.ant.mobilecamera/ant_keep_awake"
@@ -23,8 +28,11 @@ class AntKeepAwakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private var channel: MethodChannel? = null
     private var activity: Activity? = null
 
+    /// What the app asked for last. The flag lives on the window of the
+    /// activity, so it is applied again when the activity is recreated.
+    private var keepAwake = false
+
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        activity = binding.activity
         channel = MethodChannel(binding.binaryMessenger, CHANNEL).apply {
             setMethodCallHandler(this@AntKeepAwakePlugin)
         }
@@ -36,11 +44,29 @@ class AntKeepAwakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         activity = null
     }
 
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        activity = binding.activity
+        applyFlag()
+    }
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        activity = binding.activity
+        applyFlag()
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() {
+        activity = null
+    }
+
+    override fun onDetachedFromActivity() {
+        activity = null
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "setKeepAwake" -> {
-                val enabled = call.arguments as? Boolean ?: false
-                setKeepAwake(enabled)
+                keepAwake = call.arguments as? Boolean ?: false
+                applyFlag()
                 result.success(null)
             }
             else -> result.notImplemented()
@@ -53,10 +79,10 @@ class AntKeepAwakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      * The flag lives on the window, so it only lasts as long as the activity
      * that is on screen.
      */
-    private fun setKeepAwake(enabled: Boolean) {
+    private fun applyFlag() {
         val activity = this.activity ?: return
         activity.runOnUiThread {
-            if (enabled) {
+            if (keepAwake) {
                 activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
