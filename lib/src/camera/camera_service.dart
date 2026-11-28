@@ -482,16 +482,40 @@ class CameraService extends ChangeNotifier {
     return track;
   }
 
+  /// Releases the camera.
+  ///
+  /// The stream is disposed before the tracks are stopped, because that is
+  /// the order the platforms need. While a stream is disposed, the platform
+  /// stops the camera capturer and waits until it really stopped. Stopping
+  /// the tracks first would take them out of the stream, so the capturer
+  /// would keep running and the next capture would fight over the same
+  /// camera. On iOS that made a direction or resolution change take effect
+  /// only after the app was killed.
   Future<void> _disposeLocalStream() async {
     renderer.srcObject = null;
     final stream = _localStream;
     _localStream = null;
     _videoTrack = null;
-    if (stream != null) {
-      for (final track in stream.getTracks()) {
+    if (stream == null) return;
+
+    final hadTrack = stream.getVideoTracks().isNotEmpty;
+    await stream.dispose();
+
+    // A track the stream did not release is stopped here, so the camera is
+    // never left running.
+    for (final track in stream.getTracks()) {
+      try {
         await track.stop();
+      } on Object {
+        // A track the platform already released cannot be stopped again.
       }
-      await stream.dispose();
+    }
+
+    // The capture session needs a moment to settle before the camera can be
+    // opened again. Without the pause the new session sometimes starts with
+    // the size of the old one.
+    if (hadTrack) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
     }
   }
 
