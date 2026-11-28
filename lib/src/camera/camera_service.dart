@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
-enum ResolutionChoice { low, recommended, max }
+import '../app_orientation.dart';
 
-enum CaptureOrientation { portrait, landscape }
+enum ResolutionChoice { low, recommended, max }
 
 class CaptureResult {
   const CaptureResult({required this.bytes, required this.name});
@@ -21,7 +21,7 @@ class CameraService extends ChangeNotifier {
   MediaStreamTrack? _videoTrack;
   RTCPeerConnection? _peerConnection;
   ResolutionChoice _resolution = ResolutionChoice.recommended;
-  CaptureOrientation _orientation = CaptureOrientation.portrait;
+  AppOrientation _orientation = AppOrientation.portrait;
   String _lens = 'back';
   String _flashMode = 'off';
   String? _error;
@@ -31,7 +31,7 @@ class CameraService extends ChangeNotifier {
   int _captureHeight = 0;
 
   ResolutionChoice get resolution => _resolution;
-  CaptureOrientation get orientation => _orientation;
+  AppOrientation get orientation => _orientation;
   String get lens => _lens;
   String get flashMode => _flashMode;
   String? get error => _error;
@@ -42,6 +42,21 @@ class CameraService extends ChangeNotifier {
   /// The real capture size reported by the active camera track.
   int get captureWidth => _captureWidth;
   int get captureHeight => _captureHeight;
+
+  /// The size asked for when the camera opens. Zero means "let the sensor
+  /// choose", which keeps the real capture resolution instead of forcing a
+  /// preset the device may not support.
+  int get _preferredWidth => switch (_resolution) {
+        ResolutionChoice.low => 1280,
+        ResolutionChoice.recommended => 1920,
+        ResolutionChoice.max => 3840,
+      };
+
+  int get _preferredHeight => switch (_resolution) {
+        ResolutionChoice.low => 720,
+        ResolutionChoice.recommended => 1080,
+        ResolutionChoice.max => 2160,
+      };
 
   Future<void> initialize() async {
     if (!_rendererReady) {
@@ -57,24 +72,25 @@ class CameraService extends ChangeNotifier {
     await stopStream();
     await _disposeLocalStream();
 
-    final size = switch (_resolution) {
-      ResolutionChoice.low => (width: 1280, height: 720),
-      ResolutionChoice.recommended => (width: 1920, height: 1080),
-      ResolutionChoice.max => (width: 3840, height: 2160),
-    };
-    // Landscape asks for a wide frame, portrait for a tall one. The actual
-    // capture size is read back from the track settings.
-    final wantLandscape = _orientation == CaptureOrientation.landscape;
-    final targetWidth = wantLandscape ? size.width : size.height;
-    final targetHeight = wantLandscape ? size.height : size.width;
+    // The camera sensor always produces a landscape frame and picks the best
+    // size it supports. Asking for a fixed size the sensor does not have makes
+    // the capture fall back to the lowest supported resolution, so the real
+    // capture size is requested and reported back instead.
+    //
+    // The size is sent as a plain number on purpose. flutter_webrtc's Android
+    // implementation only reads the "ideal" member of a constraint map when
+    // the outer map itself carries an "ideal" member, so a map such as
+    // {'width': {'ideal': 1920}} is silently dropped and the capture falls
+    // back to its hard coded 1280x720 default. A plain number is parsed by
+    // the branch that works, so the sensor is asked for the size we want.
     try {
       final stream = await navigator.mediaDevices.getUserMedia({
         'audio': false,
         'video': {
           'facingMode': _lens == 'front' ? 'user' : 'environment',
-          'width': {'ideal': targetWidth},
-          'height': {'ideal': targetHeight},
-          'frameRate': {'ideal': 30, 'max': 30},
+          'width': _preferredWidth,
+          'height': _preferredHeight,
+          'frameRate': 30,
         },
       });
       final track = stream.getVideoTracks().first;
@@ -96,15 +112,26 @@ class CameraService extends ChangeNotifier {
     var height = 0;
     try {
       final settings = track.getSettings();
-      width = (settings.width ?? 0).toInt();
-      height = (settings.height ?? 0).toInt();
+      width = (settings['width'] as num?)?.toInt() ?? 0;
+      height = (settings['height'] as num?)?.toInt() ?? 0;
     } on Object {
       // Some platforms do not expose settings until the first frame arrives.
     }
-    if (width > 0 && height > 0) {
-      _captureWidth = width;
-      _captureHeight = height;
+    if (width <= 0 || height <= 0) return;
+    // The track reports the sensor size, which is always landscape. The frame
+    // that is actually streamed is rotated to match the screen direction, so
+    // the reported size follows the direction the user sees.
+    if (_orientation == AppOrientation.portrait && width > height) {
+      final swap = width;
+      width = height;
+      height = swap;
+    } else if (_orientation == AppOrientation.landscape && height > width) {
+      final swap = width;
+      width = height;
+      height = swap;
     }
+    _captureWidth = width;
+    _captureHeight = height;
   }
 
   Future<void> _enforceFixedOptics(MediaStreamTrack track) async {
@@ -143,12 +170,12 @@ class CameraService extends ChangeNotifier {
     await _openCamera();
   }
 
-  /// Switches the capture direction. The camera is reopened so the track
-  /// really produces a wide or tall frame.
-  Future<void> setOrientation(CaptureOrientation orientation) async {
-    if (_orientation == orientation && isReady) return;
+  /// Records the capture direction. The sensor always delivers a landscape
+  /// frame, so the direction only affects how the frame is presented.
+  Future<void> setOrientation(AppOrientation orientation) async {
+    if (_orientation == orientation) return;
     _orientation = orientation;
-    await _openCamera();
+    notifyListeners();
   }
 
   Future<void> setFlash(String mode) async {

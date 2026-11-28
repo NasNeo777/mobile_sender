@@ -1,10 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'src/app_orientation.dart';
 import 'src/camera/camera_service.dart';
 import 'src/network/control_server.dart';
 import 'src/network/device_identity.dart';
@@ -12,16 +12,14 @@ import 'src/network/discovery_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final orientation = await _loadOrientation();
-  await _applyOrientation(orientation);
+  final orientation = await loadAppOrientation();
+  await applyAppOrientation(orientation);
   runApp(AntCameraApp(initialOrientation: orientation));
 }
 
-enum AppOrientation { portrait, landscape }
-
 const _orientationPreferenceKey = 'app_orientation';
 
-Future<AppOrientation> _loadOrientation() async {
+Future<AppOrientation> loadAppOrientation() async {
   try {
     final preferences = await SharedPreferences.getInstance();
     final value = preferences.getString(_orientationPreferenceKey);
@@ -34,14 +32,14 @@ Future<AppOrientation> _loadOrientation() async {
   }
 }
 
-Future<void> _applyOrientation(AppOrientation orientation) =>
-    SystemChrome.setPreferredOrientations(switch (orientation) {
-      AppOrientation.portrait => const [DeviceOrientation.portraitUp],
-      AppOrientation.landscape => const [
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ],
-    });
+Future<void> persistAppOrientation(AppOrientation orientation) async {
+  try {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_orientationPreferenceKey, orientation.name);
+  } on Object {
+    // The screen lock still works for this session if persistence is unavailable.
+  }
+}
 
 class AntCameraApp extends StatefulWidget {
   const AntCameraApp({required this.initialOrientation, super.key});
@@ -55,28 +53,13 @@ class AntCameraApp extends StatefulWidget {
 class _AntCameraAppState extends State<AntCameraApp> {
   late AppOrientation _orientation = widget.initialOrientation;
 
-  Future<void> _setOrientation(AppOrientation orientation) async {
+  /// The single place the direction changes. The orientation button and the
+  /// remote control command both call this, so they never diverge.
+  Future<void> setOrientation(AppOrientation orientation) async {
     if (orientation == _orientation) return;
-    await _applyOrientation(orientation);
+    await applyAppOrientation(orientation);
     if (mounted) setState(() => _orientation = orientation);
-
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setString(_orientationPreferenceKey, orientation.name);
-    } on Object {
-      // The screen lock still works for this session if persistence is unavailable.
-    }
-
-    // Keep the camera direction in sync so the streamed frame matches the UI.
-    try {
-      await _camera.setOrientation(
-        orientation == AppOrientation.landscape
-            ? CaptureOrientation.landscape
-            : CaptureOrientation.portrait,
-      );
-    } on Object {
-      // The camera may be unavailable; the UI orientation still applies.
-    }
+    await persistAppOrientation(orientation);
   }
 
   @override
@@ -97,7 +80,8 @@ class _AntCameraAppState extends State<AntCameraApp> {
     ),
     home: CameraHomePage(
       orientation: _orientation,
-      onOrientationChanged: _setOrientation,
+      onOrientationChanged: setOrientation,
+      onOrientationRequest: setOrientation,
     ),
   );
 }
@@ -106,11 +90,16 @@ class CameraHomePage extends StatefulWidget {
   const CameraHomePage({
     required this.orientation,
     required this.onOrientationChanged,
+    required this.onOrientationRequest,
     super.key,
   });
 
   final AppOrientation orientation;
   final ValueChanged<AppOrientation> onOrientationChanged;
+
+  /// Used by the remote control command so it drives the same path as the
+  /// on-screen orientation button.
+  final Future<void> Function(AppOrientation orientation) onOrientationRequest;
 
   @override
   State<CameraHomePage> createState() => _CameraHomePageState();
@@ -131,11 +120,34 @@ class _CameraHomePageState extends State<CameraHomePage>
     unawaited(_start());
   }
 
+  @override
+  void didUpdateWidget(CameraHomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.orientation == widget.orientation) return;
+    // Keep the camera direction in sync so the streamed frame matches the UI.
+    unawaited(_syncCameraOrientation());
+  }
+
+  Future<void> _syncCameraOrientation() async {
+    try {
+      await _camera.setOrientation(widget.orientation);
+    } on Object {
+      // The camera may be unavailable; the UI orientation still applies.
+    }
+  }
+
+  /// Drives the same path as the on-screen orientation button.
+  Future<void> _requestOrientation(AppOrientation orientation) async {
+    await widget.onOrientationRequest(orientation);
+    await _syncCameraOrientation();
+  }
+
   Future<void> _start() async {
     try {
       final identity = await DeviceIdentity.load();
       final discovery = DiscoveryService(identity);
-      final control = ControlServer(_camera);
+      final control = ControlServer(_camera, onOrientationRequest: _requestOrientation);
+      await _camera.setOrientation(widget.orientation);
       await _camera.initialize();
       await discovery.start();
       await control.start();
@@ -405,7 +417,7 @@ class _StatusPanel extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          '${lens == 'front' ? '前置镜头' : '后置镜头'}  ·  ${_resolutionLabel(resolution)}  ·  固定 1.0×',
+          '${lens == 'front' ? '前置镜头' : '后置镜头'}  ·  $captureLabel  ·  固定 1.0×',
           style: const TextStyle(fontSize: 14, color: Color(0xffb4b9bd)),
         ),
         const SizedBox(height: 5),
@@ -426,9 +438,13 @@ class _StatusPanel extends StatelessWidget {
     ),
   );
 
-  static String _resolutionLabel(String value) => switch (value) {
-    'low' => '720p',
-    'max' => '4K',
-    _ => '1080p',
-  };
+  /// The label follows the real capture size instead of the requested preset.
+  String get captureLabel {
+    if (captureWidth <= 0 || captureHeight <= 0) return '分辨率未知';
+    final shorter = captureWidth < captureHeight ? captureWidth : captureHeight;
+    if (shorter >= 2160) return '4K';
+    if (shorter >= 1080) return '1080p';
+    if (shorter >= 720) return '720p';
+    return '$captureWidth×$captureHeight';
+  }
 }

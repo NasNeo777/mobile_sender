@@ -2,13 +2,17 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../app_orientation.dart';
 import '../camera/camera_service.dart';
 import '../protocol/protocol.dart';
 
 class ControlServer {
-  ControlServer(this.cameraService);
+  ControlServer(this.cameraService, {required this.onOrientationRequest});
 
   final CameraService cameraService;
+
+  /// Applies a direction change through the same path as the on-screen button.
+  final Future<void> Function(AppOrientation orientation) onOrientationRequest;
   HttpServer? _server;
   final Set<WebSocket> _clients = {};
 
@@ -102,11 +106,11 @@ class ControlServer {
         return cameraService.capabilities();
       case CommandTypes.setOrientation:
         final orientation = switch (payload['orientation']) {
-          'portrait' => CaptureOrientation.portrait,
-          'landscape' => CaptureOrientation.landscape,
+          'portrait' => AppOrientation.portrait,
+          'landscape' => AppOrientation.landscape,
           _ => throw const FormatException('orientation 必须是 portrait 或 landscape。'),
         };
-        await cameraService.setOrientation(orientation);
+        await onOrientationRequest(orientation);
         return cameraService.capabilities();
       case CommandTypes.setFlash:
         await cameraService.setFlash(payload['mode'] as String? ?? 'off');
