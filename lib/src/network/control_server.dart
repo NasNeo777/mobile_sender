@@ -98,10 +98,10 @@ class ControlServer {
         await cameraService.setLens(lens);
         return cameraService.capabilities();
       case CommandTypes.setResolution:
-        final preset = ResolutionChoice.values
-            .where((value) => value.name == payload['preset'])
-            .firstOrNull;
-        if (preset == null) throw const FormatException('未知分辨率档位。');
+        final preset = payload['preset'] as String? ?? '';
+        if (resolveResolutionPreset(preset) == null) {
+          throw const FormatException('未知分辨率档位。');
+        }
         await cameraService.setResolution(preset);
         return cameraService.capabilities();
       case CommandTypes.setOrientation:

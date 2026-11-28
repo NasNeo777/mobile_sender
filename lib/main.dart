@@ -209,7 +209,7 @@ class _CameraHomePageState extends State<CameraHomePage>
                 status: _status,
                 streaming: _camera.isStreaming,
                 lens: _camera.lens,
-                resolution: _camera.resolution.name,
+                resolution: _camera.resolution,
                 captureWidth: _camera.captureWidth,
                 captureHeight: _camera.captureHeight,
               ),

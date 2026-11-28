@@ -5,7 +5,40 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../app_orientation.dart';
 
-enum ResolutionChoice { low, recommended, max }
+/// A resolution the camera can be asked for. The size is the size the sensor
+/// produces, which is always landscape; the app rotates the result to match
+/// the screen direction.
+class ResolutionPreset {
+  const ResolutionPreset(this.name, this.width, this.height);
+
+  final String name;
+  final int width;
+  final int height;
+}
+
+const resolutionPresets = <ResolutionPreset>[
+  ResolutionPreset('480p', 854, 480),
+  ResolutionPreset('720p', 1280, 720),
+  ResolutionPreset('1080p', 1920, 1080),
+  ResolutionPreset('1440p', 2560, 1440),
+  ResolutionPreset('4K', 3840, 2160),
+];
+
+/// The older preset names still work so an existing remote keeps working.
+const _legacyPresetAliases = <String, String>{
+  'low': '720p',
+  'recommended': '1080p',
+  'max': '4K',
+};
+
+/// Resolves a preset name, accepting the legacy names as well.
+ResolutionPreset? resolveResolutionPreset(String name) {
+  final resolved = _legacyPresetAliases[name] ?? name;
+  for (final preset in resolutionPresets) {
+    if (preset.name == resolved) return preset;
+  }
+  return null;
+}
 
 class CaptureResult {
   const CaptureResult({required this.bytes, required this.name});
@@ -20,7 +53,7 @@ class CameraService extends ChangeNotifier {
   MediaStream? _localStream;
   MediaStreamTrack? _videoTrack;
   RTCPeerConnection? _peerConnection;
-  ResolutionChoice _resolution = ResolutionChoice.recommended;
+  String _resolution = '1080p';
   AppOrientation _orientation = AppOrientation.portrait;
   String _lens = 'back';
   String _flashMode = 'off';
@@ -30,7 +63,7 @@ class CameraService extends ChangeNotifier {
   int _captureWidth = 0;
   int _captureHeight = 0;
 
-  ResolutionChoice get resolution => _resolution;
+  String get resolution => _resolution;
   AppOrientation get orientation => _orientation;
   String get lens => _lens;
   String get flashMode => _flashMode;
@@ -46,17 +79,11 @@ class CameraService extends ChangeNotifier {
   /// The size asked for when the camera opens. Zero means "let the sensor
   /// choose", which keeps the real capture resolution instead of forcing a
   /// preset the device may not support.
-  int get _preferredWidth => switch (_resolution) {
-        ResolutionChoice.low => 1280,
-        ResolutionChoice.recommended => 1920,
-        ResolutionChoice.max => 3840,
-      };
+  int get _preferredWidth =>
+      resolveResolutionPreset(_resolution)?.width ?? 1920;
 
-  int get _preferredHeight => switch (_resolution) {
-        ResolutionChoice.low => 720,
-        ResolutionChoice.recommended => 1080,
-        ResolutionChoice.max => 2160,
-      };
+  int get _preferredHeight =>
+      resolveResolutionPreset(_resolution)?.height ?? 1080;
 
   Future<void> initialize() async {
     if (!_rendererReady) {
@@ -164,9 +191,12 @@ class CameraService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setResolution(ResolutionChoice choice) async {
-    if (_resolution == choice && isReady) return;
-    _resolution = choice;
+  Future<void> setResolution(String preset) async {
+    if (resolveResolutionPreset(preset) == null) {
+      throw ArgumentError.value(preset, 'preset', '未知分辨率档位');
+    }
+    if (_resolution == preset && isReady) return;
+    _resolution = preset;
     await _openCamera();
   }
 
@@ -259,11 +289,13 @@ class CameraService extends ChangeNotifier {
   }
 
   Future<void> _preferImageQuality(RTCRtpSender sender) async {
-    final bitrate = switch (_resolution) {
-      ResolutionChoice.low => 4 * 1000 * 1000,
-      ResolutionChoice.recommended => 8 * 1000 * 1000,
-      ResolutionChoice.max => 20 * 1000 * 1000,
-    };
+    // The bitrate follows the requested resolution so the picture is not the
+    // first thing the encoder gives up when the resolution goes up.
+    final pixels = _preferredWidth * _preferredHeight;
+    final bitrate = (pixels * 0.22).clamp(
+      2 * 1000 * 1000,
+      40 * 1000 * 1000,
+    ).toInt();
     try {
       final parameters = sender.parameters;
       parameters.degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION;
@@ -285,9 +317,10 @@ class CameraService extends ChangeNotifier {
 
   Map<String, Object?> capabilities() => {
         'lenses': const ['back', 'front'],
-        'resolutionPresets': ResolutionChoice.values.map((choice) => choice.name).toList(growable: false),
+        'resolutionPresets':
+            resolutionPresets.map((preset) => preset.name).toList(growable: false),
         'activeLens': _lens,
-        'activeResolution': _resolution.name,
+        'activeResolution': _resolution,
         'activeOrientation': _orientation.name,
         'captureWidth': _captureWidth,
         'captureHeight': _captureHeight,
