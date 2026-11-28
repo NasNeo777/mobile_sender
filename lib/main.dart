@@ -211,18 +211,27 @@ class _CameraHomePageState extends State<CameraHomePage>
         _camera,
         onOrientationRequest: _requestOrientation,
       );
+      // Make the phone discoverable before camera initialization. Some camera
+      // drivers take several seconds (or can stall while reopening), but that
+      // must not prevent Windows from seeing the device or opening control.
+      await discovery.start();
+      _discovery = discovery;
+      await control.start();
+      _control = control;
+      _setStatus('正在准备摄像头 · 可被 Windows 发现');
+
       // The sizes this device really supports are read before the camera
       // opens, so the first capture already uses a size the camera has.
       await _camera.loadDeviceFormats();
       await _camera.setOrientation(widget.orientation);
       await _camera.initialize();
-      await discovery.start();
-      await control.start();
-      _discovery = discovery;
-      _control = control;
       _setStatus('等待 Windows 连接');
     } on Object catch (error) {
-      _setStatus('摄像头不可用 · $error');
+      _setStatus(
+        _discovery == null || _control == null
+            ? '局域网服务不可用 · $error'
+            : '摄像头不可用 · 仍可被发现 · $error',
+      );
     }
   }
 
