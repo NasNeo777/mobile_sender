@@ -1,5 +1,8 @@
-import 'package:camera/camera.dart';
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 enum ResolutionChoice { low, recommended, max }
 
@@ -11,31 +14,96 @@ class CaptureResult {
 }
 
 class CameraService extends ChangeNotifier {
-  CameraController? _controller;
-  List<CameraDescription> _cameras = const [];
-  CameraLensDirection _lens = CameraLensDirection.back;
-  ResolutionChoice _resolution = ResolutionChoice.recommended;
-  String? _error;
+  final RTCVideoRenderer renderer = RTCVideoRenderer();
 
-  CameraController? get controller => _controller;
-  CameraLensDirection get lens => _lens;
+  MediaStream? _localStream;
+  MediaStreamTrack? _videoTrack;
+  RTCPeerConnection? _peerConnection;
+  ResolutionChoice _resolution = ResolutionChoice.recommended;
+  String _lens = 'back';
+  String _flashMode = 'off';
+  String? _error;
+  bool _isStreaming = false;
+  bool _rendererReady = false;
+
   ResolutionChoice get resolution => _resolution;
+  String get lens => _lens;
+  String get flashMode => _flashMode;
   String? get error => _error;
-  bool get isReady => _controller?.value.isInitialized ?? false;
-  bool get hasFlash => isReady && _lens == CameraLensDirection.back;
+  bool get isReady => _videoTrack != null;
+  bool get isStreaming => _isStreaming;
+  bool get hasFlash => _lens == 'back';
 
   Future<void> initialize() async {
-    _cameras = await availableCameras();
-    if (_cameras.isEmpty) {
-      throw StateError('此设备没有可用摄像头。');
+    if (!_rendererReady) {
+      await renderer.initialize();
+      _rendererReady = true;
     }
     await _openCamera();
   }
 
-  Future<void> setLens(CameraLensDirection lens) async {
+  Future<void> _openCamera() async {
+    _error = null;
+    notifyListeners();
+    await stopStream();
+    await _disposeLocalStream();
+
+    final size = switch (_resolution) {
+      ResolutionChoice.low => (width: 640, height: 480),
+      ResolutionChoice.recommended => (width: 1280, height: 720),
+      ResolutionChoice.max => (width: 1920, height: 1080),
+    };
+    try {
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': {
+          'facingMode': _lens == 'front' ? 'user' : 'environment',
+          'width': {'ideal': size.width},
+          'height': {'ideal': size.height},
+          'frameRate': {'ideal': 30, 'max': 30},
+        },
+      });
+      final track = stream.getVideoTracks().first;
+      _localStream = stream;
+      _videoTrack = track;
+      renderer.srcObject = stream;
+      await _enforceFixedOptics(track);
+    } on Object catch (error) {
+      _error = error.toString();
+      rethrow;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  Future<void> _enforceFixedOptics(MediaStreamTrack track) async {
+    try {
+      await Helper.setZoom(track, 1.0);
+    } on Object {
+      // A fixed-focus camera without zoom is already at the required 1x.
+    }
+    try {
+      await Helper.setFocusMode(track, CameraFocusMode.locked);
+    } on Object {
+      try {
+        await Helper.setFocusMode(track, CameraFocusMode.auto);
+      } on Object {
+        // Some fixed-focus lenses expose no focus mode.
+      }
+    }
+  }
+
+  Future<void> setLens(String lens) async {
+    if (lens != 'front' && lens != 'back') {
+      throw ArgumentError.value(lens, 'lens', '镜头必须是 front 或 back');
+    }
     if (_lens == lens && isReady) return;
+    final track = _requireTrack();
+    await track.switchCamera();
     _lens = lens;
-    await _openCamera();
+    if (!hasFlash) _flashMode = 'off';
+    await _enforceFixedOptics(track);
+    notifyListeners();
   }
 
   Future<void> setResolution(ResolutionChoice choice) async {
@@ -44,110 +112,128 @@ class CameraService extends ChangeNotifier {
     await _openCamera();
   }
 
-  Future<void> _openCamera() async {
-    _error = null;
-    notifyListeners();
-
-    final selected = _cameras.where((camera) => camera.lensDirection == _lens);
-    final description = selected.isNotEmpty ? selected.first : _cameras.first;
-    _lens = description.lensDirection;
-
-    final oldController = _controller;
-    _controller = null;
-    await oldController?.dispose();
-
-    final next = CameraController(
-      description,
-      _presetFor(_resolution),
-      enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.yuv420,
-    );
-    _controller = next;
-
-    try {
-      await next.initialize();
-      await _enforceFixedOptics(next);
-    } on Object catch (error) {
-      _error = error.toString();
-      await next.dispose();
-      if (identical(_controller, next)) _controller = null;
-      rethrow;
-    } finally {
-      notifyListeners();
-    }
-  }
-
-  Future<void> _enforceFixedOptics(CameraController camera) async {
-    final minZoom = await camera.getMinZoomLevel();
-    final maxZoom = await camera.getMaxZoomLevel();
-    final fixedZoom = 1.0.clamp(minZoom, maxZoom).toDouble();
-    await camera.setZoomLevel(fixedZoom);
-
-    try {
-      await camera.setFocusMode(FocusMode.locked);
-    } on CameraException {
-      await camera.setFocusMode(FocusMode.auto);
-    }
-  }
-
   Future<void> setFlash(String mode) async {
-    final camera = _requireController();
+    if (!const {'off', 'auto', 'always', 'torch'}.contains(mode)) {
+      throw ArgumentError.value(mode, 'mode', '未知闪光灯模式');
+    }
+    final track = _requireTrack();
     if (!hasFlash && mode != 'off') {
       throw StateError('当前摄像头不支持闪光灯。');
     }
-    final flashMode = switch (mode) {
-      'off' => FlashMode.off,
-      'auto' => FlashMode.auto,
-      'always' => FlashMode.always,
-      'torch' => FlashMode.torch,
-      _ => throw ArgumentError.value(mode, 'mode', '未知闪光灯模式'),
-    };
-    await camera.setFlashMode(flashMode);
+    await track.setTorch(mode == 'torch');
+    _flashMode = mode;
+    notifyListeners();
   }
 
   Future<CaptureResult> capture() async {
-    final camera = _requireController();
-    if (camera.value.isTakingPicture) {
-      throw StateError('摄像头正在拍照。');
+    final track = _requireTrack();
+    final pulseFlash = hasFlash && (_flashMode == 'always' || _flashMode == 'auto');
+    if (pulseFlash) {
+      await track.setTorch(true);
+      await Future<void>.delayed(const Duration(milliseconds: 280));
     }
-    final file = await camera.takePicture();
-    final bytes = await file.readAsBytes();
-    final timestamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
-    return CaptureResult(bytes: bytes, name: 'ANT_$timestamp.jpg');
+    try {
+      final buffer = await track.captureFrame();
+      final timestamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
+      return CaptureResult(bytes: buffer.asUint8List(), name: 'ANT_$timestamp.png');
+    } finally {
+      if (pulseFlash && _flashMode != 'torch') await track.setTorch(false);
+    }
+  }
+
+  Future<Map<String, Object?>> startStream(String offerSdp) async {
+    final stream = _localStream;
+    if (stream == null) throw StateError('摄像头尚未就绪。');
+    await stopStream();
+
+    final peer = await createPeerConnection({
+      'iceServers': <Map<String, Object?>>[],
+      'sdpSemantics': 'unified-plan',
+    });
+    _peerConnection = peer;
+    for (final track in stream.getTracks()) {
+      await peer.addTrack(track, stream);
+    }
+
+    final gatheringComplete = Completer<void>();
+    peer.onIceGatheringState = (state) {
+      if (state == RTCIceGatheringState.RTCIceGatheringStateComplete &&
+          !gatheringComplete.isCompleted) {
+        gatheringComplete.complete();
+      }
+    };
+    peer.onConnectionState = (state) {
+      _isStreaming = state == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
+          state == RTCPeerConnectionState.RTCPeerConnectionStateClosed ||
+          state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
+        _isStreaming = false;
+      }
+      notifyListeners();
+    };
+
+    await peer.setRemoteDescription(RTCSessionDescription(offerSdp, 'offer'));
+    final answer = await peer.createAnswer({'offerToReceiveAudio': false});
+    await peer.setLocalDescription(answer);
+    await gatheringComplete.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+    final local = await peer.getLocalDescription();
+    return {'type': local?.type ?? 'answer', 'sdp': local?.sdp ?? answer.sdp};
+  }
+
+  Future<void> stopStream() async {
+    final peer = _peerConnection;
+    _peerConnection = null;
+    _isStreaming = false;
+    if (peer != null) {
+      await peer.close();
+      await peer.dispose();
+    }
+    notifyListeners();
   }
 
   Map<String, Object?> capabilities() => {
-        'lenses': _cameras
-            .map((camera) => camera.lensDirection.name)
-            .toSet()
-            .toList(growable: false),
-        'resolutionPresets': ResolutionChoice.values
-            .map((choice) => choice.name)
-            .toList(growable: false),
-        'activeLens': _lens.name,
+        'lenses': const ['back', 'front'],
+        'resolutionPresets': ResolutionChoice.values.map((choice) => choice.name).toList(growable: false),
+        'activeLens': _lens,
         'activeResolution': _resolution.name,
         'fixedZoom': 1.0,
         'hasFlash': hasFlash,
+        'flashMode': _flashMode,
+        'streaming': _isStreaming,
+        'videoCodecs': const ['VP8'],
       };
 
-  CameraController _requireController() {
-    final camera = _controller;
-    if (camera == null || !camera.value.isInitialized) {
-      throw StateError('摄像头尚未就绪。');
-    }
-    return camera;
+  MediaStreamTrack _requireTrack() {
+    final track = _videoTrack;
+    if (track == null) throw StateError('摄像头尚未就绪。');
+    return track;
   }
 
-  ResolutionPreset _presetFor(ResolutionChoice choice) => switch (choice) {
-        ResolutionChoice.low => ResolutionPreset.low,
-        ResolutionChoice.recommended => ResolutionPreset.high,
-        ResolutionChoice.max => ResolutionPreset.max,
-      };
+  Future<void> _disposeLocalStream() async {
+    renderer.srcObject = null;
+    final stream = _localStream;
+    _localStream = null;
+    _videoTrack = null;
+    if (stream != null) {
+      for (final track in stream.getTracks()) {
+        await track.stop();
+      }
+      await stream.dispose();
+    }
+  }
+
+  Future<void> close() async {
+    await stopStream();
+    await _disposeLocalStream();
+    if (_rendererReady) {
+      await renderer.dispose();
+      _rendererReady = false;
+    }
+  }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    unawaited(close());
     super.dispose();
   }
 }
-
