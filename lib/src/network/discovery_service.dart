@@ -48,7 +48,7 @@ class DiscoveryService {
           'name': identity.name,
           'platform': identity.platform,
           'controlPort': controlPort,
-          'capabilities': ['camera', 'capture', 'flash', 'control'],
+          'capabilities': ['camera', 'capture', 'flash', 'control', 'webrtc-vp8'],
         },
       };
       socket.send(utf8.encode(jsonEncode(response)), datagram.address, datagram.port);

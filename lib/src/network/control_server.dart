@@ -107,7 +107,7 @@ class ControlServer {
         final capture = await cameraService.capture();
         return {
           'fileName': capture.name,
-          if (payload['returnImage'] == true) 'jpegBase64': base64Encode(capture.bytes),
+          if (payload['returnImage'] == true) 'imageBase64': base64Encode(capture.bytes),
         };
       case CommandTypes.ping:
         return {'receivedAt': DateTime.now().toUtc().toIso8601String()};
