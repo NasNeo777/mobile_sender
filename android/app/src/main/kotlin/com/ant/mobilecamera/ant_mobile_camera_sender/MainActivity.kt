@@ -1,5 +1,13 @@
 package com.ant.mobilecamera.ant_mobile_camera_sender
 
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        // The camera formats are read through a channel of this app, because
+        // flutter_webrtc does not expose them.
+        flutterEngine.plugins.add(AntCameraFormatsPlugin())
+    }
+}

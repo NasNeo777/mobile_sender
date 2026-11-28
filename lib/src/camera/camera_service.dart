@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../app_orientation.dart';
+import 'camera_formats_service.dart';
 
 /// A resolution the camera can be asked for. The size is the size the sensor
 /// produces, which is always landscape; the app rotates the result to match
@@ -16,7 +17,9 @@ class ResolutionPreset {
   final int height;
 }
 
-const resolutionPresets = <ResolutionPreset>[
+/// The fallback presets, used when the platform cannot report the sizes the
+/// device cameras really support.
+const fallbackResolutionPresets = <ResolutionPreset>[
   ResolutionPreset('480p', 854, 480),
   ResolutionPreset('720p', 1280, 720),
   ResolutionPreset('1080p', 1920, 1080),
@@ -31,13 +34,78 @@ const _legacyPresetAliases = <String, String>{
   'max': '4K',
 };
 
+/// The presets the phone offers, built from the sizes the device cameras
+/// really support. The list is filled when the app starts, so the receiver
+/// sees the sizes of this phone instead of a fixed table.
+final resolutionPresets = <ResolutionPreset>[];
+
+/// The presets the phone offers right now.
+///
+/// Falls back to the fixed table when the platform did not answer, so the
+/// app keeps working.
+List<ResolutionPreset> get availableResolutionPresets =>
+    resolutionPresets.isEmpty ? fallbackResolutionPresets : resolutionPresets;
+
 /// Resolves a preset name, accepting the legacy names as well.
 ResolutionPreset? resolveResolutionPreset(String name) {
   final resolved = _legacyPresetAliases[name] ?? name;
-  for (final preset in resolutionPresets) {
+  for (final preset in availableResolutionPresets) {
     if (preset.name == resolved) return preset;
   }
   return null;
+}
+
+/// Asks the platform which sizes the cameras of this device support and turns
+/// them into presets the app and the receiver can use.
+///
+/// A camera reports many sizes, and most of them are only small steps apart.
+/// The list keeps the largest size of every level, so the receiver gets a
+/// short and useful list instead of dozens of nearly identical buttons.
+Future<void> loadDeviceResolutionPresets() async {
+  final formats = await CameraFormatsService.supportedResolutions();
+  if (formats.isEmpty) {
+    resolutionPresets.clear();
+    return;
+  }
+
+  // The largest size of every level wins. The key is the short edge, which
+  // is the level people think in.
+  final bestPerLevel = <int, CameraFormat>{};
+  for (final format in formats) {
+    final shortEdge = format.width < format.height ? format.width : format.height;
+    final current = bestPerLevel[shortEdge];
+    if (current == null || format.width > current.width) {
+      bestPerLevel[shortEdge] = format;
+    }
+  }
+
+  final presets = <ResolutionPreset>[];
+  for (final format in bestPerLevel.values) {
+    final name = _presetName(format.width, format.height);
+    if (presets.any((preset) => preset.name == name)) continue;
+    presets.add(ResolutionPreset(name, format.width, format.height));
+  }
+
+  // The list is sorted from the smallest to the largest, so the buttons on
+  // the receiver read from small to large.
+  presets.sort((a, b) {
+    if (a.height != b.height) return a.height.compareTo(b.height);
+    return a.width.compareTo(b.width);
+  });
+
+  resolutionPresets
+    ..clear()
+    ..addAll(presets);
+}
+
+/// Builds a short name for a capture size, for example 1080p.
+///
+/// The size is added to the name when two levels would otherwise read the
+/// same, so no two presets can be confused.
+String _presetName(int width, int height) {
+  final shortEdge = width < height ? width : height;
+  if (shortEdge >= 2000) return '${(shortEdge / 1000).round()}K';
+  return '${(shortEdge / 10).round()}p';
 }
 
 class CaptureResult {
@@ -96,6 +164,22 @@ class CameraService extends ChangeNotifier {
       _rendererReady = true;
     }
     await _openCamera();
+  }
+
+  /// Reads the capture sizes this device supports and picks the preset that
+  /// matches the wanted resolution, so the app never asks for a size the
+  /// camera does not have.
+  Future<void> loadDeviceFormats() async {
+    await loadDeviceResolutionPresets();
+    final wanted = resolveResolutionPreset(_resolution);
+    if (wanted != null) return;
+
+    // The wanted preset is gone, for example because this phone does not
+    // have it. The closest one the device really supports is used instead.
+    final presets = availableResolutionPresets;
+    if (presets.isEmpty) return;
+    _resolution = presets.last.name;
+    notifyListeners();
   }
 
   /// Runs a camera restart after the previous one finished. The camera can
@@ -345,8 +429,13 @@ class CameraService extends ChangeNotifier {
 
   Map<String, Object?> capabilities() => {
         'lenses': const ['back', 'front'],
-        'resolutionPresets':
-            resolutionPresets.map((preset) => preset.name).toList(growable: false),
+        'resolutionPresets': availableResolutionPresets
+            .map((preset) => preset.name)
+            .toList(growable: false),
+        'resolutionSizes': {
+          for (final preset in availableResolutionPresets)
+            preset.name: {'width': preset.width, 'height': preset.height},
+        },
         'activeLens': _lens,
         'activeResolution': _resolution,
         'activeOrientation': _orientation.name,

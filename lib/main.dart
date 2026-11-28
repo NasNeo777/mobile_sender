@@ -187,6 +187,9 @@ class _CameraHomePageState extends State<CameraHomePage>
       final identity = await DeviceIdentity.load();
       final discovery = DiscoveryService(identity);
       final control = ControlServer(_camera, onOrientationRequest: _requestOrientation);
+      // The sizes this device really supports are read before the camera
+      // opens, so the first capture already uses a size the camera has.
+      await _camera.loadDeviceFormats();
       await _camera.setOrientation(widget.orientation);
       await _camera.initialize();
       await discovery.start();
