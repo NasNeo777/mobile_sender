@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/app_orientation.dart';
@@ -13,10 +14,17 @@ import 'src/protocol/protocol.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    appVersion = (await PackageInfo.fromPlatform()).version;
+  } on Object {
+    // Keep the UI usable if platform package metadata is unavailable.
+  }
   final orientation = await loadAppOrientation();
   await applyAppOrientation(orientation);
   runApp(AntCameraApp(initialOrientation: orientation));
 }
+
+String appVersion = '1.0.0';
 
 const _orientationPreferenceKey = 'app_orientation';
 
@@ -367,6 +375,11 @@ class _TopBar extends StatelessWidget {
       const Text(
         'Ant Camera',
         style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(width: 8),
+      Text(
+        'v$appVersion',
+        style: const TextStyle(fontSize: 12, color: Color(0xffb4b9bd)),
       ),
       const Spacer(),
       _OrientationButton(

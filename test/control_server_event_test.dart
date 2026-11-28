@@ -18,6 +18,9 @@ void main() {
 
     // A stand in for the receiver: it answers the pushed event with an ack.
     final socket = await WebSocket.connect('ws://127.0.0.1:$controlPort/control');
+    while (server.clientCount == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     final received = Completer<Map<String, dynamic>>();
     socket.listen((message) {
       final data = jsonDecode(message as String) as Map<String, dynamic>;
@@ -56,6 +59,9 @@ void main() {
     await server.start();
 
     final socket = await WebSocket.connect('ws://127.0.0.1:$controlPort/control');
+    while (server.clientCount == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     socket.listen((message) {
       final data = jsonDecode(message as String) as Map<String, dynamic>;
       if (data['type'] == EventTypes.notify) {
