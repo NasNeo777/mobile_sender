@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
@@ -12,7 +13,6 @@ import android.os.Looper
 import android.view.Surface
 import com.cloudwebrtc.webrtc.FlutterWebRTCPlugin
 import com.cloudwebrtc.webrtc.GetUserMediaImpl
-import org.webrtc.Camera2Capturer
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -61,8 +61,11 @@ class AntCameraFocusLockPlugin : FlutterPlugin, MethodChannel.MethodCallHandler 
         val userMedia = readField(methodHandler, "getUserMediaImpl") as GetUserMediaImpl
         val info = userMedia.getCapturerInfo(trackId)
             ?: error("找不到当前摄像头轨道。")
-        val capturer = info.capturer
-        if (capturer !is Camera2Capturer) {
+        // flutter_webrtc's WebRTC classes are internal to its Android module,
+        // so access the capturer reflectively instead of adding a second,
+        // potentially conflicting org.webrtc dependency to the app.
+        val capturer = readField(info, "capturer")
+        if (!hasClassName(capturer, "org.webrtc.Camera2Capturer")) {
             error("当前设备未使用 Camera2，无法可靠锁定对焦。")
         }
 
@@ -167,7 +170,7 @@ class AntCameraFocusLockPlugin : FlutterPlugin, MethodChannel.MethodCallHandler 
                 request: CaptureRequest,
                 captureResult: TotalCaptureResult,
             ) {
-                latestAfState = captureResult.get(CaptureRequest.CONTROL_AF_STATE)
+                latestAfState = captureResult.get(CaptureResult.CONTROL_AF_STATE)
                 if (latestAfState == CaptureRequest.CONTROL_AF_STATE_FOCUSED_LOCKED ||
                     latestAfState == CaptureRequest.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
                 ) {
@@ -212,6 +215,15 @@ class AntCameraFocusLockPlugin : FlutterPlugin, MethodChannel.MethodCallHandler 
             }
         }
         error("找不到字段 $name。")
+    }
+
+    private fun hasClassName(instance: Any, expectedName: String): Boolean {
+        var type: Class<*>? = instance.javaClass
+        while (type != null) {
+            if (type.name == expectedName) return true
+            type = type.superclass
+        }
+        return false
     }
 
     private fun postSuccess(result: MethodChannel.Result, value: Any) {
