@@ -63,6 +63,11 @@ class CameraService extends ChangeNotifier {
   int _captureWidth = 0;
   int _captureHeight = 0;
 
+  /// Serializes the camera restarts. Opening the camera is not reentrant, and
+  /// a direction change can arrive while a resolution change is still
+  /// reopening the camera.
+  Future<void> _cameraOperation = Future<void>.value();
+
   String get resolution => _resolution;
   AppOrientation get orientation => _orientation;
   String get lens => _lens;
@@ -91,6 +96,18 @@ class CameraService extends ChangeNotifier {
       _rendererReady = true;
     }
     await _openCamera();
+  }
+
+  /// Runs a camera restart after the previous one finished. The camera can
+  /// only be opened by one operation at a time, so concurrent direction and
+  /// resolution changes are chained instead of racing.
+  Future<void> _queueCameraOperation(Future<void> Function() operation) {
+    final previous = _cameraOperation;
+    final next = previous.then((_) => operation());
+    // The chain must not break when one operation fails, otherwise the
+    // following operations would never run.
+    _cameraOperation = next.catchError((_) {});
+    return next;
   }
 
   Future<void> _openCamera() async {
@@ -197,15 +214,26 @@ class CameraService extends ChangeNotifier {
     }
     if (_resolution == preset && isReady) return;
     _resolution = preset;
-    await _openCamera();
+    await _queueCameraOperation(_openCamera);
   }
 
   /// Records the capture direction. The sensor always delivers a landscape
   /// frame, so the direction only affects how the frame is presented.
+  ///
+  /// The camera is reopened so the capture size is read again. The sensor
+  /// reports its native landscape size and the streamed frame is rotated to
+  /// the screen direction, so the reported size has to be recomputed whenever
+  /// the direction changes. Without reopening it the size would keep
+  /// describing the previous direction.
   Future<void> setOrientation(AppOrientation orientation) async {
     if (_orientation == orientation) return;
     _orientation = orientation;
     notifyListeners();
+    // The camera is not open yet while the app starts, so there is nothing
+    // to reopen then.
+    if (isReady) {
+      await _queueCameraOperation(_openCamera);
+    }
   }
 
   Future<void> setFlash(String mode) async {

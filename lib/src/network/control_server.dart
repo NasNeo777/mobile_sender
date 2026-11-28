@@ -6,6 +6,19 @@ import '../app_orientation.dart';
 import '../camera/camera_service.dart';
 import '../protocol/protocol.dart';
 
+/// The receiver's answer to an event the phone pushed.
+class EventAck {
+  const EventAck({
+    required this.name,
+    required this.success,
+    this.message,
+  });
+
+  final String name;
+  final bool success;
+  final String? message;
+}
+
 class ControlServer {
   ControlServer(this.cameraService, {required this.onOrientationRequest});
 
@@ -15,8 +28,45 @@ class ControlServer {
   final Future<void> Function(AppOrientation orientation) onOrientationRequest;
   HttpServer? _server;
   final Set<WebSocket> _clients = {};
+  final Map<int, Completer<EventAck?>> _pendingAcks = {};
+  int _nextRequestId = 1;
 
   int get clientCount => _clients.length;
+
+  /// Asks the receiver to perform an action and waits for its answer, so the
+  /// phone can report what really happened. The request carries an id and
+  /// the receiver echoes it, so a late answer cannot be mistaken for a
+  /// newer request.
+  Future<EventAck?> notify(
+    String name, {
+    Map<String, Object?> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    if (_clients.isEmpty) return null;
+    final requestId = _nextRequestId++;
+    final message = jsonEncode({
+      'type': EventTypes.notify,
+      'protocolVersion': protocolVersion,
+      'event': name,
+      'requestId': requestId,
+      'payload': payload,
+    });
+    for (final socket in _clients.toList()) {
+      try {
+        socket.add(message);
+      } on Object {
+        // A broken connection is removed by its own handler.
+      }
+    }
+
+    final completer = Completer<EventAck?>();
+    _pendingAcks[requestId] = completer;
+    try {
+      return await completer.future.timeout(timeout, onTimeout: () => null);
+    } finally {
+      _pendingAcks.remove(requestId);
+    }
+  }
 
   Future<void> start() async {
     if (_server != null) return;
@@ -56,6 +106,14 @@ class ControlServer {
       if (rawMessage is! String) throw const FormatException('只接受 JSON 文本消息。');
       final command = jsonDecode(rawMessage);
       if (command is! Map<String, dynamic>) throw const FormatException('消息必须是 JSON 对象。');
+
+      // The receiver answers an event the phone pushed. It is not a
+      // command, so it is handled before the command path.
+      if (command['type'] == EventTypes.ack) {
+        _completeAck(command);
+        return;
+      }
+
       requestId = command['requestId'] as String?;
       if (requestId == null || requestId.isEmpty) throw const FormatException('缺少 requestId。');
       if (command['protocolVersion'] != protocolVersion) throw const FormatException('协议版本不兼容。');
@@ -80,6 +138,19 @@ class ControlServer {
         'error': {'code': _errorCode(error), 'message': error.toString()},
       }));
     }
+  }
+
+  /// Matches an answer from the receiver to the request that caused it.
+  void _completeAck(Map<String, dynamic> command) {
+    final requestId = command['requestId'];
+    if (requestId is! int) return;
+    final completer = _pendingAcks.remove(requestId);
+    if (completer == null || completer.isCompleted) return;
+    completer.complete(EventAck(
+      name: command['event'] as String? ?? '',
+      success: command['success'] == true,
+      message: command['message'] as String?,
+    ));
   }
 
   Future<Map<String, Object?>> _execute(

@@ -14,3 +14,16 @@ abstract final class CommandTypes {
   static const String ping = 'ping';
 }
 
+/// The message type the phone uses to push an event to the receiver. It
+/// travels over the same control socket as the command results.
+abstract final class EventTypes {
+  static const String notify = 'event.notify';
+  static const String ack = 'event.ack';
+}
+
+/// The events the phone can push to the receiver.
+abstract final class EventNames {
+  /// The phone asks the computer to save the current frame.
+  static const String saveFrame = 'frame.save';
+}
+

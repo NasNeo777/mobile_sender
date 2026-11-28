@@ -9,6 +9,7 @@ import 'src/camera/camera_service.dart';
 import 'src/network/control_server.dart';
 import 'src/network/device_identity.dart';
 import 'src/network/discovery_service.dart';
+import 'src/protocol/protocol.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -112,6 +113,10 @@ class _CameraHomePageState extends State<CameraHomePage>
   ControlServer? _control;
   String _status = '正在准备摄像头';
 
+  /// The message shown right under the save button after it was used.
+  String? _saveNotice;
+  bool _saving = false;
+
   @override
   void initState() {
     super.initState();
@@ -140,6 +145,41 @@ class _CameraHomePageState extends State<CameraHomePage>
   Future<void> _requestOrientation(AppOrientation orientation) async {
     await widget.onOrientationRequest(orientation);
     await _syncCameraOrientation();
+  }
+
+  /// Asks the computer to save the frame it is currently showing. The
+  /// receiver owns the decoded frame, so the phone cannot write the file
+  /// itself. The receiver answers with the outcome, so the phone reports
+  /// what really happened.
+  Future<void> _saveFrameOnComputer() async {
+    final control = _control;
+    if (control == null) {
+      _setSaveNotice('电脑端还没有连接');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _saveNotice = null;
+    });
+    try {
+      final ack = await control.notify(EventNames.saveFrame);
+      if (ack == null) {
+        _setSaveNotice('电脑没有回应，请确认电脑端已连接');
+      } else if (ack.success) {
+        _setSaveNotice('电脑已保存画面');
+      } else {
+        _setSaveNotice(ack.message ?? '电脑保存失败');
+      }
+    } on Object catch (error) {
+      _setSaveNotice('保存失败：$error');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _setSaveNotice(String message) {
+    if (!mounted) return;
+    setState(() => _saveNotice = message);
   }
 
   Future<void> _start() async {
@@ -188,37 +228,62 @@ class _CameraHomePageState extends State<CameraHomePage>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Stack(
-      fit: StackFit.expand,
-      children: [
-        _buildPreview(),
-        const _PreviewShade(),
-        SafeArea(
-          minimum: const EdgeInsets.fromLTRB(18, 12, 18, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _TopBar(
-                streaming: _camera.isStreaming,
-                orientation: widget.orientation,
-                onOrientationChanged: widget.onOrientationChanged,
-              ),
-              const Spacer(),
-              _StatusPanel(
-                status: _status,
-                streaming: _camera.isStreaming,
-                lens: _camera.lens,
-                resolution: _camera.resolution,
-                captureWidth: _camera.captureWidth,
-                captureHeight: _camera.captureHeight,
-              ),
-            ],
+  Widget build(BuildContext context) {
+    // Landscape leaves little vertical room, so the save button and the
+    // status panel sit next to each other instead of stacked.
+    final compact = widget.orientation == AppOrientation.landscape;
+    final saveButton = _SaveOnComputerButton(
+      saving: _saving,
+      notice: _saveNotice,
+      onPressed: _saveFrameOnComputer,
+    );
+    final statusPanel = _StatusPanel(
+      status: _status,
+      streaming: _camera.isStreaming,
+      lens: _camera.lens,
+      resolution: _camera.resolution,
+      captureWidth: _camera.captureWidth,
+      captureHeight: _camera.captureHeight,
+    );
+
+    return Scaffold(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          _buildPreview(),
+          const _PreviewShade(),
+          SafeArea(
+            minimum: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _TopBar(
+                  streaming: _camera.isStreaming,
+                  orientation: widget.orientation,
+                  onOrientationChanged: widget.onOrientationChanged,
+                ),
+                const Spacer(),
+                if (compact)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: saveButton),
+                      const SizedBox(width: 14),
+                      Expanded(flex: 3, child: statusPanel),
+                    ],
+                  )
+                else ...[
+                  saveButton,
+                  const SizedBox(height: 14),
+                  statusPanel,
+                ],
+              ],
+            ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
   Widget _buildPreview() {
     if (!_camera.isReady) {
@@ -379,6 +444,87 @@ class _OrientationButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A large, obvious control that asks the computer to save the frame it is
+/// showing. The target is well above the 44 pt minimum so it can be pressed
+/// without looking, and it carries an icon as well as a label so the purpose
+/// survives a screen reader.
+class _SaveOnComputerButton extends StatelessWidget {
+  const _SaveOnComputerButton({
+    required this.saving,
+    required this.notice,
+    required this.onPressed,
+  });
+
+  final bool saving;
+  final String? notice;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          button: true,
+          label: '让电脑保存当前画面',
+          child: Material(
+            color: const Color(0xff2aae9b),
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              onTap: saving ? null : onPressed,
+              borderRadius: BorderRadius.circular(16),
+              child: SizedBox(
+                height: 64,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (saving)
+                      const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.4,
+                          valueColor: AlwaysStoppedAnimation(Color(0xff071b18)),
+                        ),
+                      )
+                    else
+                      const Icon(
+                        Icons.desktop_windows_rounded,
+                        size: 26,
+                        color: Color(0xff071b18),
+                      ),
+                    const SizedBox(width: 12),
+                    Text(
+                      saving ? '正在保存…' : '让电脑保存画面',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xff071b18),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (notice != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            notice!,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: const Color(0xffb4b9bd),
+              fontSize: 13,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
