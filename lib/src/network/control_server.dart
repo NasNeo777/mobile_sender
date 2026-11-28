@@ -100,6 +100,14 @@ class ControlServer {
         if (preset == null) throw const FormatException('未知分辨率档位。');
         await cameraService.setResolution(preset);
         return cameraService.capabilities();
+      case CommandTypes.setOrientation:
+        final orientation = switch (payload['orientation']) {
+          'portrait' => CaptureOrientation.portrait,
+          'landscape' => CaptureOrientation.landscape,
+          _ => throw const FormatException('orientation 必须是 portrait 或 landscape。'),
+        };
+        await cameraService.setOrientation(orientation);
+        return cameraService.capabilities();
       case CommandTypes.setFlash:
         await cameraService.setFlash(payload['mode'] as String? ?? 'off');
         return {'mode': payload['mode']};

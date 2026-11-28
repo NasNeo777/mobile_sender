@@ -66,6 +66,17 @@ class _AntCameraAppState extends State<AntCameraApp> {
     } on Object {
       // The screen lock still works for this session if persistence is unavailable.
     }
+
+    // Keep the camera direction in sync so the streamed frame matches the UI.
+    try {
+      await _camera.setOrientation(
+        orientation == AppOrientation.landscape
+            ? CaptureOrientation.landscape
+            : CaptureOrientation.portrait,
+      );
+    } on Object {
+      // The camera may be unavailable; the UI orientation still applies.
+    }
   }
 
   @override
@@ -187,6 +198,8 @@ class _CameraHomePageState extends State<CameraHomePage>
                 streaming: _camera.isStreaming,
                 lens: _camera.lens,
                 resolution: _camera.resolution.name,
+                captureWidth: _camera.captureWidth,
+                captureHeight: _camera.captureHeight,
               ),
             ],
           ),
@@ -364,12 +377,16 @@ class _StatusPanel extends StatelessWidget {
     required this.streaming,
     required this.lens,
     required this.resolution,
+    required this.captureWidth,
+    required this.captureHeight,
   });
 
   final String status;
   final bool streaming;
   final String lens;
   final String resolution;
+  final int captureWidth;
+  final int captureHeight;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -390,6 +407,13 @@ class _StatusPanel extends StatelessWidget {
         Text(
           '${lens == 'front' ? '前置镜头' : '后置镜头'}  ·  ${_resolutionLabel(resolution)}  ·  固定 1.0×',
           style: const TextStyle(fontSize: 14, color: Color(0xffb4b9bd)),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          captureWidth > 0 && captureHeight > 0
+              ? '实际采集 $captureWidth×$captureHeight'
+              : '实际采集尺寸未知',
+          style: const TextStyle(fontSize: 13, color: Color(0xff868d92)),
         ),
         if (!streaming) ...[
           const SizedBox(height: 5),

@@ -6,6 +6,7 @@ abstract final class CommandTypes {
   static const String capabilities = 'device.getCapabilities';
   static const String switchCamera = 'camera.switch';
   static const String setResolution = 'camera.setResolution';
+  static const String setOrientation = 'camera.setOrientation';
   static const String capture = 'camera.capture';
   static const String setFlash = 'camera.setFlash';
   static const String startStream = 'stream.start';

@@ -5,6 +5,8 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 enum ResolutionChoice { low, recommended, max }
 
+enum CaptureOrientation { portrait, landscape }
+
 class CaptureResult {
   const CaptureResult({required this.bytes, required this.name});
 
@@ -19,19 +21,27 @@ class CameraService extends ChangeNotifier {
   MediaStreamTrack? _videoTrack;
   RTCPeerConnection? _peerConnection;
   ResolutionChoice _resolution = ResolutionChoice.recommended;
+  CaptureOrientation _orientation = CaptureOrientation.portrait;
   String _lens = 'back';
   String _flashMode = 'off';
   String? _error;
   bool _isStreaming = false;
   bool _rendererReady = false;
+  int _captureWidth = 0;
+  int _captureHeight = 0;
 
   ResolutionChoice get resolution => _resolution;
+  CaptureOrientation get orientation => _orientation;
   String get lens => _lens;
   String get flashMode => _flashMode;
   String? get error => _error;
   bool get isReady => _videoTrack != null;
   bool get isStreaming => _isStreaming;
   bool get hasFlash => _lens == 'back';
+
+  /// The real capture size reported by the active camera track.
+  int get captureWidth => _captureWidth;
+  int get captureHeight => _captureHeight;
 
   Future<void> initialize() async {
     if (!_rendererReady) {
@@ -52,13 +62,18 @@ class CameraService extends ChangeNotifier {
       ResolutionChoice.recommended => (width: 1920, height: 1080),
       ResolutionChoice.max => (width: 3840, height: 2160),
     };
+    // Landscape asks for a wide frame, portrait for a tall one. The actual
+    // capture size is read back from the track settings.
+    final wantLandscape = _orientation == CaptureOrientation.landscape;
+    final targetWidth = wantLandscape ? size.width : size.height;
+    final targetHeight = wantLandscape ? size.height : size.width;
     try {
       final stream = await navigator.mediaDevices.getUserMedia({
         'audio': false,
         'video': {
           'facingMode': _lens == 'front' ? 'user' : 'environment',
-          'width': {'ideal': size.width},
-          'height': {'ideal': size.height},
+          'width': {'ideal': targetWidth},
+          'height': {'ideal': targetHeight},
           'frameRate': {'ideal': 30, 'max': 30},
         },
       });
@@ -66,12 +81,29 @@ class CameraService extends ChangeNotifier {
       _localStream = stream;
       _videoTrack = track;
       renderer.srcObject = stream;
+      _updateCaptureSize(track);
       await _enforceFixedOptics(track);
     } on Object catch (error) {
       _error = error.toString();
       rethrow;
     } finally {
       notifyListeners();
+    }
+  }
+
+  void _updateCaptureSize(MediaStreamTrack track) {
+    var width = 0;
+    var height = 0;
+    try {
+      final settings = track.getSettings();
+      width = (settings.width ?? 0).toInt();
+      height = (settings.height ?? 0).toInt();
+    } on Object {
+      // Some platforms do not expose settings until the first frame arrives.
+    }
+    if (width > 0 && height > 0) {
+      _captureWidth = width;
+      _captureHeight = height;
     }
   }
 
@@ -108,6 +140,14 @@ class CameraService extends ChangeNotifier {
   Future<void> setResolution(ResolutionChoice choice) async {
     if (_resolution == choice && isReady) return;
     _resolution = choice;
+    await _openCamera();
+  }
+
+  /// Switches the capture direction. The camera is reopened so the track
+  /// really produces a wide or tall frame.
+  Future<void> setOrientation(CaptureOrientation orientation) async {
+    if (_orientation == orientation && isReady) return;
+    _orientation = orientation;
     await _openCamera();
   }
 
@@ -221,6 +261,9 @@ class CameraService extends ChangeNotifier {
         'resolutionPresets': ResolutionChoice.values.map((choice) => choice.name).toList(growable: false),
         'activeLens': _lens,
         'activeResolution': _resolution.name,
+        'activeOrientation': _orientation.name,
+        'captureWidth': _captureWidth,
+        'captureHeight': _captureHeight,
         'fixedZoom': 1.0,
         'hasFlash': hasFlash,
         'flashMode': _flashMode,
