@@ -473,9 +473,13 @@ class CameraService extends ChangeNotifier {
     // The bitrate follows the requested resolution so the picture is not the
     // first thing the encoder gives up when the resolution goes up.
     final pixels = _preferredWidth * _preferredHeight;
-    final bitrate = (pixels * 0.22).clamp(
-      2 * 1000 * 1000,
-      40 * 1000 * 1000,
+    // Bits per pixel per FRAME must include the target frame rate. The old
+    // formula omitted it and capped even 4K at the 2 Mbps lower clamp.
+    // This is an upper budget, not a forced network send rate: WebRTC still
+    // adapts to measured bandwidth. Keep the requested sensor resolution.
+    final bitrate = (pixels * 30 * 0.10).clamp(
+      1 * 1000 * 1000,
+      24 * 1000 * 1000,
     ).toInt();
     try {
       final parameters = sender.parameters;
@@ -483,7 +487,7 @@ class CameraService extends ChangeNotifier {
       for (final encoding in parameters.encodings ?? <RTCRtpEncoding>[]) {
         encoding
           ..maxBitrate = bitrate
-          ..minBitrate = bitrate ~/ 4
+          ..minBitrate = null
           ..maxFramerate = 30
           ..scaleResolutionDownBy = 1.0
           ..priority = RTCPriorityType.high
