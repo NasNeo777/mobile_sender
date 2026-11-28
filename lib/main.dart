@@ -588,12 +588,17 @@ class _StatusPanel extends StatelessWidget {
   );
 
   /// The label follows the real capture size instead of the requested preset.
+  ///
+  /// The level comes from the size the sensor really delivered, so the panel
+  /// never claims a level the picture does not have.
   String get captureLabel {
     if (captureWidth <= 0 || captureHeight <= 0) return '分辨率未知';
     final shorter = captureWidth < captureHeight ? captureWidth : captureHeight;
-    if (shorter >= 2160) return '4K';
+    if (shorter >= 2000) return '4K';
+    if (shorter >= 1440) return '1440p';
     if (shorter >= 1080) return '1080p';
     if (shorter >= 720) return '720p';
+    if (shorter >= 480) return '480p';
     return '$captureWidth×$captureHeight';
   }
 }

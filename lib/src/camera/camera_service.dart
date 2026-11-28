@@ -58,9 +58,11 @@ ResolutionPreset? resolveResolutionPreset(String name) {
 /// Asks the platform which sizes the cameras of this device support and turns
 /// them into presets the app and the receiver can use.
 ///
-/// A camera reports many sizes, and most of them are only small steps apart.
-/// The list keeps the largest size of every level, so the receiver gets a
-/// short and useful list instead of dozens of nearly identical buttons.
+/// A camera reports a long tail of odd sizes, most of them only small steps
+/// apart and many of them not meant for video at all. Only the standard
+/// video levels are kept, and for every level the largest size the device
+/// really supports wins. The result is a short list that reads the way
+/// people expect, with only sizes the camera can really deliver.
 Future<void> loadDeviceResolutionPresets() async {
   final formats = await CameraFormatsService.supportedResolutions();
   if (formats.isEmpty) {
@@ -68,45 +70,69 @@ Future<void> loadDeviceResolutionPresets() async {
     return;
   }
 
-  // The largest size of every level wins. The key is the short edge, which
-  // is the level people think in.
-  final bestPerLevel = <int, CameraFormat>{};
-  for (final format in formats) {
-    final shortEdge = format.width < format.height ? format.width : format.height;
-    final current = bestPerLevel[shortEdge];
-    if (current == null || format.width > current.width) {
-      bestPerLevel[shortEdge] = format;
-    }
-  }
-
   final presets = <ResolutionPreset>[];
-  for (final format in bestPerLevel.values) {
-    final name = _presetName(format.width, format.height);
-    if (presets.any((preset) => preset.name == name)) continue;
-    presets.add(ResolutionPreset(name, format.width, format.height));
-  }
+  for (final level in _standardLevels) {
+    // The sizes of this level the camera really has. The sensor frame is
+    // always landscape, so the short edge decides the level.
+    final candidates = formats.where((format) {
+      final shortEdge =
+          format.width < format.height ? format.width : format.height;
+      return shortEdge >= level.minShortEdge &&
+          shortEdge <= level.maxShortEdge;
+    }).toList();
+    if (candidates.isEmpty) continue;
 
-  // The list is sorted from the smallest to the largest, so the buttons on
-  // the receiver read from small to large.
-  presets.sort((a, b) {
-    if (a.height != b.height) return a.height.compareTo(b.height);
-    return a.width.compareTo(b.width);
-  });
+    // A wide size is preferred over a square one, because a square picture
+    // does not fill a screen. The size that is closest to 16 by 9 wins, and
+    // the largest one wins when two are equally close.
+    final best = candidates.reduce((a, b) {
+      final aScore = _aspectScore(a);
+      final bScore = _aspectScore(b);
+      if (aScore != bScore) return aScore > bScore ? a : b;
+      final aShort = a.width < a.height ? a.width : a.height;
+      final bShort = b.width < b.height ? b.width : b.height;
+      if (aShort != bShort) return aShort > bShort ? a : b;
+      return a.width > b.width ? a : b;
+    });
+    presets.add(ResolutionPreset(level.name, best.width, best.height));
+  }
 
   resolutionPresets
     ..clear()
     ..addAll(presets);
 }
 
-/// Builds a short name for a capture size, for example 1080p.
-///
-/// The size is added to the name when two levels would otherwise read the
-/// same, so no two presets can be confused.
-String _presetName(int width, int height) {
-  final shortEdge = width < height ? width : height;
-  if (shortEdge >= 2000) return '${(shortEdge / 1000).round()}K';
-  return '${(shortEdge / 10).round()}p';
+/// How close a size is to the 16 by 9 shape, as a number that grows when the
+/// size gets closer to it.
+double _aspectScore(CameraFormat format) {
+  const target = 16 / 9;
+  final ratio = format.width / format.height;
+  if (ratio <= 0) return 0;
+  return ratio < target ? ratio / target : target / ratio;
 }
+
+/// A video size level the app offers, with the range of short edges that
+/// belongs to it.
+class _ResolutionLevel {
+  const _ResolutionLevel(this.name, this.minShortEdge, this.maxShortEdge);
+
+  final String name;
+  final int minShortEdge;
+  final int maxShortEdge;
+}
+
+/// The standard video levels, from the smallest to the largest.
+///
+/// The ranges leave room between the levels, so a size lands in exactly one
+/// of them. The width that goes with the level is the one the device really
+/// has, so a level can be a little wider than 16 by 9.
+const _standardLevels = <_ResolutionLevel>[
+  _ResolutionLevel('480p', 400, 575),
+  _ResolutionLevel('720p', 576, 863),
+  _ResolutionLevel('1080p', 864, 1295),
+  _ResolutionLevel('1440p', 1296, 1799),
+  _ResolutionLevel('4K', 1800, 2600),
+];
 
 class CaptureResult {
   const CaptureResult({required this.bytes, required this.name});
@@ -175,10 +201,12 @@ class CameraService extends ChangeNotifier {
     if (wanted != null) return;
 
     // The wanted preset is gone, for example because this phone does not
-    // have it. The closest one the device really supports is used instead.
+    // have it. The level that is closest to 1080p is used instead, so the
+    // app does not jump to the largest size the camera offers.
     final presets = availableResolutionPresets;
     if (presets.isEmpty) return;
-    _resolution = presets.last.name;
+    _resolution = presets.reduce((a, b) =>
+        (a.height - 1080).abs() <= (b.height - 1080).abs() ? a : b).name;
     notifyListeners();
   }
 
