@@ -10,18 +10,25 @@ Android/iOS 摄像头推流端，使用 Flutter 开发。本仓库只包含手�
 - UDP `45888` 局域网发现。
 - WebSocket `45889/control` 控制通道。
 - 支持能力查询、切镜头、切分辨率、拍照和闪光灯命令。
+- 通过 WebRTC/VP8 向 Windows 低延迟推流。
+- 深色全屏相机界面、固定 1.0× 状态与自定义应用图标。
 
-WebRTC/H.264 推流将在控制和相机状态机稳定后接入。
+## Android 构建
+
+项目父目录包含中文路径，Flutter 的 Windows AOT snapshotter 会错误编码 Release 路径。不要搬仓库，使用内置脚本临时映射纯英文盘符：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tool\build_android.ps1 -Configuration Release
+```
+
+输出为 `build\app\outputs\flutter-apk\app-release.apk`。Debug 也可把参数改为 `Debug`。
 
 ## 生成平台工程
 
-安装 Flutter stable 后，在本目录执行一次：
+项目已由 FVM 固定 Flutter stable。日常开发使用：
 
 ```powershell
-flutter create --platforms=android,ios --org com.ant.mobilecamera --project-name ant_mobile_camera_sender .
-flutter pub get
-flutter run
+fvm flutter pub get
+fvm flutter run
 ```
-
-`flutter create` 会补齐尚未提交的 Android/iOS 宿主工程。生成后需按 `docs/PLATFORM_SETUP.md` 添加权限说明。
 
