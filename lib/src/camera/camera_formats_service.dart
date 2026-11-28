@@ -27,8 +27,9 @@ class CameraFormat {
 /// from a channel the app owns. The list is a best effort: when the platform
 /// cannot be asked, the caller falls back to the fixed presets.
 class CameraFormatsService {
-  static const MethodChannel _channel =
-      MethodChannel('com.ant.mobilecamera/ant_camera_formats');
+  static const MethodChannel _channel = MethodChannel(
+    'com.ant.mobilecamera/ant_camera_formats',
+  );
 
   /// The sizes the device cameras support, largest first.
   ///

@@ -4,15 +4,12 @@ import 'dart:io';
 
 import '../app_orientation.dart';
 import '../camera/camera_service.dart';
+import '../platform/battery_status_service.dart';
 import '../protocol/protocol.dart';
 
 /// The receiver's answer to an event the phone pushed.
 class EventAck {
-  const EventAck({
-    required this.name,
-    required this.success,
-    this.message,
-  });
+  const EventAck({required this.name, required this.success, this.message});
 
   final String name;
   final bool success;
@@ -80,11 +77,14 @@ class ControlServer {
       if (request.uri.path == '/health') {
         request.response
           ..headers.contentType = ContentType.json
-          ..write(jsonEncode({'status': 'ok', 'protocolVersion': protocolVersion}));
+          ..write(
+            jsonEncode({'status': 'ok', 'protocolVersion': protocolVersion}),
+          );
         await request.response.close();
         continue;
       }
-      if (request.uri.path != '/control' || !WebSocketTransformer.isUpgradeRequest(request)) {
+      if (request.uri.path != '/control' ||
+          !WebSocketTransformer.isUpgradeRequest(request)) {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
         continue;
@@ -103,9 +103,13 @@ class ControlServer {
   Future<void> _handleMessage(WebSocket socket, Object? rawMessage) async {
     String? requestId;
     try {
-      if (rawMessage is! String) throw const FormatException('只接受 JSON 文本消息。');
+      if (rawMessage is! String) {
+        throw const FormatException('只接受 JSON 文本消息。');
+      }
       final command = jsonDecode(rawMessage);
-      if (command is! Map<String, dynamic>) throw const FormatException('消息必须是 JSON 对象。');
+      if (command is! Map<String, dynamic>) {
+        throw const FormatException('消息必须是 JSON 对象。');
+      }
 
       // The receiver answers an event the phone pushed. It is not a
       // command, so it is handled before the command path.
@@ -115,28 +119,36 @@ class ControlServer {
       }
 
       requestId = command['requestId'] as String?;
-      if (requestId == null || requestId.isEmpty) throw const FormatException('缺少 requestId。');
-      if (command['protocolVersion'] != protocolVersion) throw const FormatException('协议版本不兼容。');
+      if (requestId == null || requestId.isEmpty) {
+        throw const FormatException('缺少 requestId。');
+      }
+      if (command['protocolVersion'] != protocolVersion) {
+        throw const FormatException('协议版本不兼容。');
+      }
 
       final payload = command['payload'] is Map<String, dynamic>
           ? command['payload'] as Map<String, dynamic>
           : <String, dynamic>{};
       final result = await _execute(command['type'] as String? ?? '', payload);
-      socket.add(jsonEncode({
-        'type': 'command.result',
-        'protocolVersion': protocolVersion,
-        'requestId': requestId,
-        'success': true,
-        'payload': result,
-      }));
+      socket.add(
+        jsonEncode({
+          'type': 'command.result',
+          'protocolVersion': protocolVersion,
+          'requestId': requestId,
+          'success': true,
+          'payload': result,
+        }),
+      );
     } on Object catch (error) {
-      socket.add(jsonEncode({
-        'type': 'command.result',
-        'protocolVersion': protocolVersion,
-        'requestId': requestId ?? '',
-        'success': false,
-        'error': {'code': _errorCode(error), 'message': error.toString()},
-      }));
+      socket.add(
+        jsonEncode({
+          'type': 'command.result',
+          'protocolVersion': protocolVersion,
+          'requestId': requestId ?? '',
+          'success': false,
+          'error': {'code': _errorCode(error), 'message': error.toString()},
+        }),
+      );
     }
   }
 
@@ -146,11 +158,13 @@ class ControlServer {
     if (requestId is! int) return;
     final completer = _pendingAcks.remove(requestId);
     if (completer == null || completer.isCompleted) return;
-    completer.complete(EventAck(
-      name: command['event'] as String? ?? '',
-      success: command['success'] == true,
-      message: command['message'] as String?,
-    ));
+    completer.complete(
+      EventAck(
+        name: command['event'] as String? ?? '',
+        success: command['success'] == true,
+        message: command['message'] as String?,
+      ),
+    );
   }
 
   Future<Map<String, Object?>> _execute(
@@ -161,7 +175,9 @@ class ControlServer {
       case CommandTypes.capabilities:
         return cameraService.capabilities();
       case CommandTypes.streamStats:
-        return cameraService.streamStats();
+        final stats = await cameraService.streamStats();
+        final battery = await BatteryStatusService.read();
+        return {...stats, if (battery != null) 'battery': battery.toJson()};
       case CommandTypes.switchCamera:
         final lens = switch (payload['lens']) {
           'front' => 'front',
@@ -181,18 +197,23 @@ class ControlServer {
         final orientation = switch (payload['orientation']) {
           'portrait' => AppOrientation.portrait,
           'landscape' => AppOrientation.landscape,
-          _ => throw const FormatException('orientation 必须是 portrait 或 landscape。'),
+          _ => throw const FormatException(
+            'orientation 必须是 portrait 或 landscape。',
+          ),
         };
         await onOrientationRequest(orientation);
         return cameraService.capabilities();
       case CommandTypes.setFlash:
         await cameraService.setFlash(payload['mode'] as String? ?? 'off');
         return {'mode': payload['mode']};
+      case CommandTypes.refocusAndLock:
+        return cameraService.refocusAndLock();
       case CommandTypes.capture:
         final capture = await cameraService.capture();
         return {
           'fileName': capture.name,
-          if (payload['returnImage'] == true) 'imageBase64': base64Encode(capture.bytes),
+          if (payload['returnImage'] == true)
+            'imageBase64': base64Encode(capture.bytes),
         };
       case CommandTypes.ping:
         return {'receivedAt': DateTime.now().toUtc().toIso8601String()};
@@ -211,11 +232,11 @@ class ControlServer {
   }
 
   String _errorCode(Object error) => switch (error) {
-        FormatException() => 'protocol.payload.invalid',
-        UnsupportedError() => 'protocol.command.unsupported',
-        StateError() => 'camera.state.invalid',
-        _ => 'internal.error',
-      };
+    FormatException() => 'protocol.payload.invalid',
+    UnsupportedError() => 'protocol.command.unsupported',
+    StateError() => 'camera.state.invalid',
+    _ => 'internal.error',
+  };
 
   Future<void> stop() async {
     for (final client in _clients.toList()) {
@@ -226,4 +247,3 @@ class ControlServer {
     _server = null;
   }
 }
-

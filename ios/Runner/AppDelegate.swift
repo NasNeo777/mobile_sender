@@ -24,6 +24,41 @@ import AVFoundation
     AntKeepAwake.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )
+
+    // Battery state is shown by the connected Windows receiver.
+    AntBatteryStatus.register(
+      messenger: engineBridge.applicationRegistrar.messenger()
+    )
+  }
+}
+
+/// Exposes the current battery level and charging state to Dart.
+enum AntBatteryStatus {
+
+  private static let channelName = "com.ant.mobilecamera/ant_battery_status"
+
+  static func register(messenger: FlutterBinaryMessenger) {
+    UIDevice.current.isBatteryMonitoringEnabled = true
+    let channel = FlutterMethodChannel(name: channelName, binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "getStatus" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+
+      let device = UIDevice.current
+      let level = device.batteryLevel < 0
+        ? -1
+        : Int((device.batteryLevel * 100).rounded())
+      let state: String
+      switch device.batteryState {
+      case .charging: state = "charging"
+      case .full: state = "full"
+      case .unplugged: state = "discharging"
+      default: state = "unknown"
+      }
+      result(["level": level, "state": state])
+    }
   }
 }
 

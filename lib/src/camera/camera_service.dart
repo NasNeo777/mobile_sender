@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -82,10 +83,10 @@ List<ResolutionPreset> buildResolutionPresets(List<CameraFormat> formats) {
     // The sizes of this level the camera really has. The sensor frame is
     // always landscape, so the short edge decides the level.
     final candidates = formats.where((format) {
-      final shortEdge =
-          format.width < format.height ? format.width : format.height;
-      return shortEdge >= level.minShortEdge &&
-          shortEdge <= level.maxShortEdge;
+      final shortEdge = format.width < format.height
+          ? format.width
+          : format.height;
+      return shortEdge >= level.minShortEdge && shortEdge <= level.maxShortEdge;
     }).toList();
     if (candidates.isEmpty) continue;
 
@@ -211,8 +212,11 @@ class CameraService extends ChangeNotifier {
     // app does not jump to the largest size the camera offers.
     final presets = availableResolutionPresets;
     if (presets.isEmpty) return;
-    _resolution = presets.reduce((a, b) =>
-        (a.height - 1080).abs() <= (b.height - 1080).abs() ? a : b).name;
+    _resolution = presets
+        .reduce(
+          (a, b) => (a.height - 1080).abs() <= (b.height - 1080).abs() ? a : b,
+        )
+        .name;
     notifyListeners();
   }
 
@@ -328,14 +332,78 @@ class CameraService extends ChangeNotifier {
       // A fixed-focus camera without zoom is already at the required 1x.
     }
     try {
-      await Helper.setFocusMode(track, CameraFocusMode.locked);
+      await _focusAndLock(track);
     } on Object {
+      // A fixed-focus or fixed-exposure camera has nothing to lock.
+    }
+  }
+
+  /// Runs a fresh center autofocus/autoeposure cycle, then locks both values.
+  ///
+  /// Windows calls this before calibration or measurement. Each camera open
+  /// also runs it once so the first stream starts with stable optics.
+  Future<Map<String, Object?>> refocusAndLock() async {
+    Map<String, Object?>? result;
+    await _queueCameraOperation(() async {
+      result = await _focusAndLock(_requireTrack());
+    });
+    return result!;
+  }
+
+  Future<Map<String, Object?>> _focusAndLock(MediaStreamTrack track) async {
+    var focusAuto = false;
+    var exposureAuto = false;
+    try {
+      await Helper.setFocusMode(track, CameraFocusMode.auto);
+      focusAuto = true;
       try {
-        await Helper.setFocusMode(track, CameraFocusMode.auto);
+        await Helper.setFocusPoint(track, const Point<double>(0.5, 0.5));
       } on Object {
-        // Some fixed-focus lenses expose no focus mode.
+        // Some devices can autofocus but do not expose a focus point.
+      }
+    } on Object {
+      // Fixed-focus cameras expose no focus mode.
+    }
+    try {
+      await Helper.setExposureMode(track, CameraExposureMode.auto);
+      exposureAuto = true;
+      try {
+        await Helper.setExposurePoint(track, const Point<double>(0.5, 0.5));
+      } on Object {
+        // Some devices meter automatically without an exposure point.
+      }
+    } on Object {
+      // Fixed-exposure cameras expose no exposure mode.
+    }
+
+    if (!focusAuto && !exposureAuto) {
+      throw UnsupportedError('当前镜头不支持自动对焦或自动曝光。');
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+
+    var focusLocked = false;
+    var exposureLocked = false;
+    if (focusAuto) {
+      try {
+        await Helper.setFocusMode(track, CameraFocusMode.locked);
+        focusLocked = true;
+      } on Object {
+        // Leave autofocus enabled when this camera cannot lock it.
       }
     }
+    if (exposureAuto) {
+      try {
+        await Helper.setExposureMode(track, CameraExposureMode.locked);
+        exposureLocked = true;
+      } on Object {
+        // Leave autoexposure enabled when this camera cannot lock it.
+      }
+    }
+    return {
+      'focusLocked': focusLocked,
+      'exposureLocked': exposureLocked,
+      'point': const {'x': 0.5, 'y': 0.5},
+    };
   }
 
   Future<void> setLens(String lens) async {
@@ -394,15 +462,22 @@ class CameraService extends ChangeNotifier {
 
   Future<CaptureResult> capture() async {
     final track = _requireTrack();
-    final pulseFlash = hasFlash && (_flashMode == 'always' || _flashMode == 'auto');
+    final pulseFlash =
+        hasFlash && (_flashMode == 'always' || _flashMode == 'auto');
     if (pulseFlash) {
       await track.setTorch(true);
       await Future<void>.delayed(const Duration(milliseconds: 280));
     }
     try {
       final buffer = await track.captureFrame();
-      final timestamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
-      return CaptureResult(bytes: buffer.asUint8List(), name: 'ANT_$timestamp.png');
+      final timestamp = DateTime.now().toUtc().toIso8601String().replaceAll(
+        ':',
+        '-',
+      );
+      return CaptureResult(
+        bytes: buffer.asUint8List(),
+        name: 'ANT_$timestamp.png',
+      );
     } finally {
       if (pulseFlash && _flashMode != 'torch') await track.setTorch(false);
     }
@@ -431,7 +506,8 @@ class CameraService extends ChangeNotifier {
       }
     };
     peer.onConnectionState = (state) {
-      _isStreaming = state == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
+      _isStreaming =
+          state == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
           state == RTCPeerConnectionState.RTCPeerConnectionStateClosed ||
           state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
@@ -450,7 +526,10 @@ class CameraService extends ChangeNotifier {
     for (final sender in await peer.getSenders()) {
       if (sender.track?.kind == 'video') await _preferImageQuality(sender);
     }
-    await gatheringComplete.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+    await gatheringComplete.future.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () {},
+    );
     final local = await peer.getLocalDescription();
     return {'type': local?.type ?? 'answer', 'sdp': local?.sdp ?? answer.sdp};
   }
@@ -471,14 +550,37 @@ class CameraService extends ChangeNotifier {
   Future<Map<String, Object?>> streamStats() async {
     final peer = _peerConnection;
     if (peer == null) return {'streaming': false, 'reports': <Object>[]};
-    const types = {'outbound-rtp', 'remote-inbound-rtp', 'media-source', 'candidate-pair'};
+    const types = {
+      'outbound-rtp',
+      'remote-inbound-rtp',
+      'media-source',
+      'candidate-pair',
+    };
     const fields = {
-      'kind', 'mediaType', 'framesPerSecond', 'frames', 'framesEncoded',
-      'framesSent', 'frameWidth', 'frameHeight', 'totalEncodeTime',
-      'bytesSent', 'packetsSent', 'retransmittedPacketsSent', 'packetsLost',
-      'fractionLost', 'jitter', 'roundTripTime', 'currentRoundTripTime',
-      'availableOutgoingBitrate', 'targetBitrate', 'qualityLimitationReason',
-      'encoderImplementation', 'powerEfficientEncoder', 'state', 'nominated',
+      'kind',
+      'mediaType',
+      'framesPerSecond',
+      'frames',
+      'framesEncoded',
+      'framesSent',
+      'frameWidth',
+      'frameHeight',
+      'totalEncodeTime',
+      'bytesSent',
+      'packetsSent',
+      'retransmittedPacketsSent',
+      'packetsLost',
+      'fractionLost',
+      'jitter',
+      'roundTripTime',
+      'currentRoundTripTime',
+      'availableOutgoingBitrate',
+      'targetBitrate',
+      'qualityLimitationReason',
+      'encoderImplementation',
+      'powerEfficientEncoder',
+      'state',
+      'nominated',
     };
     final reports = await peer.getStats();
     return {
@@ -494,7 +596,8 @@ class CameraService extends ChangeNotifier {
               'timestamp': report.timestamp,
               'values': {
                 for (final entry in report.values.entries)
-                  if (fields.contains(entry.key)) entry.key.toString(): entry.value,
+                  if (fields.contains(entry.key))
+                    entry.key.toString(): entry.value,
               },
             },
       ],
@@ -511,17 +614,17 @@ class CameraService extends ChangeNotifier {
     // formula omitted it and capped even 4K at the 2 Mbps lower clamp.
     // This is an upper budget, not a forced network send rate: WebRTC still
     // adapts to measured bandwidth. Keep the requested sensor resolution.
-    final bitrate = (pixels * 30 * 0.10).clamp(
-      1 * 1000 * 1000,
-      24 * 1000 * 1000,
-    ).toInt();
+    final bitrate = (pixels * 30 * 0.10)
+        .clamp(1 * 1000 * 1000, 24 * 1000 * 1000)
+        .toInt();
     try {
       final parameters = sender.parameters;
       if (parameters.encodings == null || parameters.encodings!.isEmpty) {
         _senderPolicyStatus = 'not applied: negotiated encodings unavailable';
         return;
       }
-      parameters.degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION;
+      parameters.degradationPreference =
+          RTCDegradationPreference.MAINTAIN_RESOLUTION;
       for (final encoding in parameters.encodings ?? <RTCRtpEncoding>[]) {
         encoding
           ..maxBitrate = bitrate
@@ -532,7 +635,8 @@ class CameraService extends ChangeNotifier {
           ..networkPriority = RTCPriorityType.high;
       }
       final accepted = await sender.setParameters(parameters);
-      _senderPolicyStatus = 'maxBitrate=$bitrate, maxFramerate=30, maintainResolution, accepted=$accepted';
+      _senderPolicyStatus =
+          'maxBitrate=$bitrate, maxFramerate=30, maintainResolution, accepted=$accepted';
     } on Object catch (error) {
       _senderPolicyStatus = 'not applied: $error';
       // Vendor WebRTC stacks may reject bitrate overrides. The camera
@@ -541,26 +645,26 @@ class CameraService extends ChangeNotifier {
   }
 
   Map<String, Object?> capabilities() => {
-        'lenses': const ['back', 'front'],
-        'resolutionPresets': availableResolutionPresets
-            .map((preset) => preset.name)
-            .toList(growable: false),
-        'resolutionSizes': {
-          for (final preset in availableResolutionPresets)
-            preset.name: {'width': preset.width, 'height': preset.height},
-        },
-        'activeLens': _lens,
-        'activeResolution': _resolution,
-        'activeOrientation': _orientation.name,
-        'captureWidth': _captureWidth,
-        'captureHeight': _captureHeight,
-        'fixedZoom': 1.0,
-        'hasFlash': hasFlash,
-        'flashMode': _flashMode,
-        'streaming': _isStreaming,
-        'videoCodecs': const ['VP8'],
-        'supportsStreamStats': true,
-      };
+    'lenses': const ['back', 'front'],
+    'resolutionPresets': availableResolutionPresets
+        .map((preset) => preset.name)
+        .toList(growable: false),
+    'resolutionSizes': {
+      for (final preset in availableResolutionPresets)
+        preset.name: {'width': preset.width, 'height': preset.height},
+    },
+    'activeLens': _lens,
+    'activeResolution': _resolution,
+    'activeOrientation': _orientation.name,
+    'captureWidth': _captureWidth,
+    'captureHeight': _captureHeight,
+    'fixedZoom': 1.0,
+    'hasFlash': hasFlash,
+    'flashMode': _flashMode,
+    'streaming': _isStreaming,
+    'videoCodecs': const ['VP8'],
+    'supportsStreamStats': true,
+  };
 
   MediaStreamTrack _requireTrack() {
     final track = _videoTrack;

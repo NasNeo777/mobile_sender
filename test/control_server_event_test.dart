@@ -17,7 +17,9 @@ void main() {
     await server.start();
 
     // A stand in for the receiver: it answers the pushed event with an ack.
-    final socket = await WebSocket.connect('ws://127.0.0.1:$controlPort/control');
+    final socket = await WebSocket.connect(
+      'ws://127.0.0.1:$controlPort/control',
+    );
     while (server.clientCount == 0) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
@@ -26,14 +28,16 @@ void main() {
       final data = jsonDecode(message as String) as Map<String, dynamic>;
       if (data['type'] == EventTypes.notify && !received.isCompleted) {
         received.complete(data);
-        socket.add(jsonEncode({
-          'type': EventTypes.ack,
-          'protocolVersion': protocolVersion,
-          'event': data['event'],
-          'requestId': data['requestId'],
-          'success': true,
-          'message': 'saved.png',
-        }));
+        socket.add(
+          jsonEncode({
+            'type': EventTypes.ack,
+            'protocolVersion': protocolVersion,
+            'event': data['event'],
+            'requestId': data['requestId'],
+            'success': true,
+            'message': 'saved.png',
+          }),
+        );
       }
     });
 
@@ -58,21 +62,25 @@ void main() {
     );
     await server.start();
 
-    final socket = await WebSocket.connect('ws://127.0.0.1:$controlPort/control');
+    final socket = await WebSocket.connect(
+      'ws://127.0.0.1:$controlPort/control',
+    );
     while (server.clientCount == 0) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     socket.listen((message) {
       final data = jsonDecode(message as String) as Map<String, dynamic>;
       if (data['type'] == EventTypes.notify) {
-        socket.add(jsonEncode({
-          'type': EventTypes.ack,
-          'protocolVersion': protocolVersion,
-          'event': data['event'],
-          'requestId': data['requestId'],
-          'success': false,
-          'message': '还没有收到画面，无法保存。',
-        }));
+        socket.add(
+          jsonEncode({
+            'type': EventTypes.ack,
+            'protocolVersion': protocolVersion,
+            'event': data['event'],
+            'requestId': data['requestId'],
+            'success': false,
+            'message': '还没有收到画面，无法保存。',
+          }),
+        );
       }
     });
 

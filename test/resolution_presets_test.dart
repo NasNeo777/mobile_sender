@@ -36,8 +36,9 @@ void main() {
         const CameraFormat(1920, 1200),
       ];
 
-      final names =
-          buildResolutionPresets(formats).map((preset) => preset.name).toList();
+      final names = buildResolutionPresets(
+        formats,
+      ).map((preset) => preset.name).toList();
 
       expect(names.toSet().length, names.length);
     });
@@ -80,8 +81,9 @@ void main() {
         const CameraFormat(1280, 720),
       ];
 
-      final names =
-          buildResolutionPresets(formats).map((preset) => preset.name).toList();
+      final names = buildResolutionPresets(
+        formats,
+      ).map((preset) => preset.name).toList();
 
       expect(names, contains('480p'));
       expect(names, contains('720p'));
@@ -94,9 +96,7 @@ void main() {
     });
 
     test('4K 档位用 4K 这个名字', () {
-      final formats = [
-        const CameraFormat(3840, 2160),
-      ];
+      final formats = [const CameraFormat(3840, 2160)];
 
       final presets = buildResolutionPresets(formats);
 

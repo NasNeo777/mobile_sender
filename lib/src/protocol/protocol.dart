@@ -9,6 +9,7 @@ abstract final class CommandTypes {
   static const String setOrientation = 'camera.setOrientation';
   static const String capture = 'camera.capture';
   static const String setFlash = 'camera.setFlash';
+  static const String refocusAndLock = 'camera.refocusAndLock';
   static const String startStream = 'stream.start';
   static const String stopStream = 'stream.stop';
   static const String streamStats = 'stream.stats';
@@ -27,4 +28,3 @@ abstract final class EventNames {
   /// The phone asks the computer to save the current frame.
   static const String saveFrame = 'frame.save';
 }
-

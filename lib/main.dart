@@ -120,6 +120,7 @@ class _CameraHomePageState extends State<CameraHomePage>
   DiscoveryService? _discovery;
   ControlServer? _control;
   String _status = '正在准备摄像头';
+  String _localIp = '正在获取 IP…';
 
   /// The message shown right under the save button after it was used.
   String? _saveNotice;
@@ -197,7 +198,10 @@ class _CameraHomePageState extends State<CameraHomePage>
     try {
       final identity = await DeviceIdentity.load();
       final discovery = DiscoveryService(identity);
-      final control = ControlServer(_camera, onOrientationRequest: _requestOrientation);
+      final control = ControlServer(
+        _camera,
+        onOrientationRequest: _requestOrientation,
+      );
       // The sizes this device really supports are read before the camera
       // opens, so the first capture already uses a size the camera has.
       await _camera.loadDeviceFormats();
@@ -207,6 +211,7 @@ class _CameraHomePageState extends State<CameraHomePage>
       await control.start();
       _discovery = discovery;
       _control = control;
+      await _refreshLocalIp();
       _setStatus('等待 Windows 连接');
     } on Object catch (error) {
       _setStatus('摄像头不可用 · $error');
@@ -224,10 +229,26 @@ class _CameraHomePageState extends State<CameraHomePage>
     });
   }
 
+  Future<void> _refreshLocalIp() async {
+    try {
+      final addresses = await DiscoveryService.localIpv4Addresses();
+      if (mounted) {
+        setState(
+          () => _localIp = addresses.isEmpty
+              ? '未取得局域网 IP'
+              : addresses.join('  ·  '),
+        );
+      }
+    } on Object {
+      if (mounted) setState(() => _localIp = '未取得局域网 IP');
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_camera.isReady) {
-      unawaited(_camera.initialize());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshLocalIp());
+      if (!_camera.isReady) unawaited(_camera.initialize());
     }
   }
 
@@ -258,6 +279,7 @@ class _CameraHomePageState extends State<CameraHomePage>
       resolution: _camera.resolution,
       captureWidth: _camera.captureWidth,
       captureHeight: _camera.captureHeight,
+      localIp: _localIp,
     );
 
     return Scaffold(
@@ -317,7 +339,10 @@ class _CameraHomePageState extends State<CameraHomePage>
     return RTCVideoView(
       _camera.renderer,
       mirror: _camera.lens == 'front',
-      objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+      // Windows shows the complete decoded frame with Uniform/Contain. Use
+      // the same policy here so neither preview crops the camera field of
+      // view and both sides show the same scene boundaries.
+      objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
     );
   }
 }
@@ -556,6 +581,7 @@ class _StatusPanel extends StatelessWidget {
     required this.resolution,
     required this.captureWidth,
     required this.captureHeight,
+    required this.localIp,
   });
 
   final String status;
@@ -564,6 +590,7 @@ class _StatusPanel extends StatelessWidget {
   final String resolution;
   final int captureWidth;
   final int captureHeight;
+  final String localIp;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -584,6 +611,11 @@ class _StatusPanel extends StatelessWidget {
         Text(
           '${lens == 'front' ? '前置镜头' : '后置镜头'}  ·  $captureLabel  ·  固定 1.0×',
           style: const TextStyle(fontSize: 14, color: Color(0xffb4b9bd)),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          '本机 IP  $localIp  ·  控制端口 $controlPort',
+          style: const TextStyle(fontSize: 13, color: Color(0xffb4b9bd)),
         ),
         const SizedBox(height: 5),
         Text(

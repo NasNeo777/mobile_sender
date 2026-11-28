@@ -12,6 +12,22 @@ class DiscoveryService {
   RawDatagramSocket? _socket;
   StreamSubscription<RawSocketEvent>? _subscription;
 
+  /// Returns the usable IPv4 addresses currently assigned to the phone.
+  static Future<List<String>> localIpv4Addresses() async {
+    final addresses = <String>{};
+    for (final interface in await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+      includeLoopback: false,
+    )) {
+      for (final address in interface.addresses) {
+        if (!address.isLoopback && !address.address.startsWith('169.254.')) {
+          addresses.add(address.address);
+        }
+      }
+    }
+    return addresses.toList()..sort();
+  }
+
   Future<void> start() async {
     if (_socket != null) return;
     final socket = await RawDatagramSocket.bind(
@@ -48,10 +64,20 @@ class DiscoveryService {
           'name': identity.name,
           'platform': identity.platform,
           'controlPort': controlPort,
-          'capabilities': ['camera', 'capture', 'flash', 'control', 'webrtc-vp8'],
+          'capabilities': [
+            'camera',
+            'capture',
+            'flash',
+            'control',
+            'webrtc-vp8',
+          ],
         },
       };
-      socket.send(utf8.encode(jsonEncode(response)), datagram.address, datagram.port);
+      socket.send(
+        utf8.encode(jsonEncode(response)),
+        datagram.address,
+        datagram.port,
+      );
     } on Object {
       // Ignore malformed and unrelated UDP datagrams.
     }
@@ -64,4 +90,3 @@ class DiscoveryService {
     _socket = null;
   }
 }
-

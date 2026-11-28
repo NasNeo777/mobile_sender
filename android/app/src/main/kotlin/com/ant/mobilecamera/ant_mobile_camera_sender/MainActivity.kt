@@ -11,5 +11,7 @@ class MainActivity : FlutterActivity() {
         flutterEngine.plugins.add(AntCameraFormatsPlugin())
         // The screen is kept awake while the phone is streaming.
         flutterEngine.plugins.add(AntKeepAwakePlugin())
+        // Battery state is shown by the connected Windows receiver.
+        flutterEngine.plugins.add(AntBatteryStatusPlugin())
     }
 }

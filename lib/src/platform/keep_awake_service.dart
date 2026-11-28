@@ -8,8 +8,9 @@ import 'package:flutter/services.dart';
 /// platform answers through a channel the app owns, because flutter_webrtc
 /// does not expose the idle timer.
 class KeepAwakeService {
-  static const MethodChannel _channel =
-      MethodChannel('com.ant.mobilecamera/ant_keep_awake');
+  static const MethodChannel _channel = MethodChannel(
+    'com.ant.mobilecamera/ant_keep_awake',
+  );
 
   /// Whether the screen is currently held awake.
   static bool _enabled = false;

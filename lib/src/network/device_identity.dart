@@ -20,14 +20,21 @@ class DeviceIdentity {
     var id = await preferences.getString('device_id');
     if (id == null) {
       final random = Random.secure();
-      id = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+      id = List.generate(
+        16,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
       await preferences.setString('device_id', id);
     }
 
     final plugin = DeviceInfoPlugin();
     if (Platform.isAndroid) {
       final info = await plugin.androidInfo;
-      return DeviceIdentity(id: id, name: '${info.brand} ${info.model}', platform: 'android');
+      return DeviceIdentity(
+        id: id,
+        name: '${info.brand} ${info.model}',
+        platform: 'android',
+      );
     }
     final info = await plugin.iosInfo;
     return DeviceIdentity(
@@ -37,4 +44,3 @@ class DeviceIdentity {
     );
   }
 }
-
