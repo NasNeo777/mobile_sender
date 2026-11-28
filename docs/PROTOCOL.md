@@ -6,6 +6,8 @@
 - 发现请求类型：`ant.discovery.request`
 - 发现响应类型：`ant.discovery.response`
 - 控制命令：`device.getCapabilities`、`camera.switch`、`camera.setResolution`、`camera.setOrientation`、`camera.capture`、`camera.setFlash`、`stream.start`、`stream.stop`、`ping`
+- 手机主动事件：`event.notify`，目前只有 `frame.save`，用来让电脑保存当前画面
+- 事件回执：`event.ack`，`requestId` 为整数，手机用它配对请求与回执
 
 手机不实现 `camera.setZoom`。每次初始化摄像头后都重新把倍率固定到 `1.0x`。
 
