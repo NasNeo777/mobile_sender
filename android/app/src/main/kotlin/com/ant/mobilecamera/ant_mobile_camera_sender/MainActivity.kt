@@ -13,5 +13,7 @@ class MainActivity : FlutterActivity() {
         flutterEngine.plugins.add(AntKeepAwakePlugin())
         // Battery state is shown by the connected Windows receiver.
         flutterEngine.plugins.add(AntBatteryStatusPlugin())
+        // flutter_webrtc does not issue a real Camera2 AF trigger/AE lock.
+        flutterEngine.plugins.add(AntCameraFocusLockPlugin())
     }
 }

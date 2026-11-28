@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../app_orientation.dart';
+import '../platform/camera_focus_lock_service.dart';
 import '../platform/keep_awake_service.dart';
 import 'camera_formats_service.dart';
 
@@ -351,6 +353,19 @@ class CameraService extends ChangeNotifier {
   }
 
   Future<Map<String, Object?>> _focusAndLock(MediaStreamTrack track) async {
+    if (Platform.isAndroid) {
+      final result = await CameraFocusLockService.refocusAndLock(track.id);
+      if (result['focusLocked'] != true) {
+        throw StateError(
+          result['timedOut'] == true ? '自动对焦超时，镜头没有进入锁定状态。' : '镜头没有确认对焦锁定。',
+        );
+      }
+      return {
+        ...result,
+        'point': const {'x': 0.5, 'y': 0.5},
+      };
+    }
+
     var focusAuto = false;
     var exposureAuto = false;
     try {
