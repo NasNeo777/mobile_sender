@@ -354,7 +354,11 @@ class CameraService extends ChangeNotifier {
 
   Future<Map<String, Object?>> _focusAndLock(MediaStreamTrack track) async {
     if (Platform.isAndroid) {
-      final result = await CameraFocusLockService.refocusAndLock(track.id);
+      final trackId = track.id;
+      if (trackId == null || trackId.isEmpty) {
+        throw StateError('当前视频轨道没有可用的 ID。');
+      }
+      final result = await CameraFocusLockService.refocusAndLock(trackId);
       if (result['focusLocked'] != true) {
         throw StateError(
           result['timedOut'] == true ? '自动对焦超时，镜头没有进入锁定状态。' : '镜头没有确认对焦锁定。',
