@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/camera/camera_service.dart';
 import 'src/network/control_server.dart';
@@ -10,40 +12,101 @@ import 'src/network/discovery_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const AntCameraApp());
+  final orientation = await _loadOrientation();
+  await _applyOrientation(orientation);
+  runApp(AntCameraApp(initialOrientation: orientation));
 }
 
-class AntCameraApp extends StatelessWidget {
-  const AntCameraApp({super.key});
+enum AppOrientation { portrait, landscape }
+
+const _orientationPreferenceKey = 'app_orientation';
+
+Future<AppOrientation> _loadOrientation() async {
+  try {
+    final preferences = await SharedPreferences.getInstance();
+    final value = preferences.getString(_orientationPreferenceKey);
+    return AppOrientation.values.firstWhere(
+      (orientation) => orientation.name == value,
+      orElse: () => AppOrientation.portrait,
+    );
+  } on Object {
+    return AppOrientation.portrait;
+  }
+}
+
+Future<void> _applyOrientation(AppOrientation orientation) =>
+    SystemChrome.setPreferredOrientations(switch (orientation) {
+      AppOrientation.portrait => const [DeviceOrientation.portraitUp],
+      AppOrientation.landscape => const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ],
+    });
+
+class AntCameraApp extends StatefulWidget {
+  const AntCameraApp({required this.initialOrientation, super.key});
+
+  final AppOrientation initialOrientation;
+
+  @override
+  State<AntCameraApp> createState() => _AntCameraAppState();
+}
+
+class _AntCameraAppState extends State<AntCameraApp> {
+  late AppOrientation _orientation = widget.initialOrientation;
+
+  Future<void> _setOrientation(AppOrientation orientation) async {
+    if (orientation == _orientation) return;
+    await _applyOrientation(orientation);
+    if (mounted) setState(() => _orientation = orientation);
+
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(_orientationPreferenceKey, orientation.name);
+    } on Object {
+      // The screen lock still works for this session if persistence is unavailable.
+    }
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Ant Mobile Camera',
-        debugShowCheckedModeBanner: false,
-        themeMode: ThemeMode.dark,
-        darkTheme: ThemeData(
-          brightness: Brightness.dark,
-          colorScheme: const ColorScheme.dark(
-            primary: Color(0xff2aae9b),
-            surface: Color(0xff111418),
-            onSurface: Color(0xfff4f5f3),
-            error: Color(0xffff6b62),
-          ),
-          scaffoldBackgroundColor: const Color(0xff080a0c),
-          useMaterial3: true,
-        ),
-        home: const CameraHomePage(),
-      );
+    title: 'Ant Mobile Camera',
+    debugShowCheckedModeBanner: false,
+    themeMode: ThemeMode.dark,
+    darkTheme: ThemeData(
+      brightness: Brightness.dark,
+      colorScheme: const ColorScheme.dark(
+        primary: Color(0xff2aae9b),
+        surface: Color(0xff111418),
+        onSurface: Color(0xfff4f5f3),
+        error: Color(0xffff6b62),
+      ),
+      scaffoldBackgroundColor: const Color(0xff080a0c),
+      useMaterial3: true,
+    ),
+    home: CameraHomePage(
+      orientation: _orientation,
+      onOrientationChanged: _setOrientation,
+    ),
+  );
 }
 
 class CameraHomePage extends StatefulWidget {
-  const CameraHomePage({super.key});
+  const CameraHomePage({
+    required this.orientation,
+    required this.onOrientationChanged,
+    super.key,
+  });
+
+  final AppOrientation orientation;
+  final ValueChanged<AppOrientation> onOrientationChanged;
 
   @override
   State<CameraHomePage> createState() => _CameraHomePageState();
 }
 
-class _CameraHomePageState extends State<CameraHomePage> with WidgetsBindingObserver {
+class _CameraHomePageState extends State<CameraHomePage>
+    with WidgetsBindingObserver {
   final CameraService _camera = CameraService();
   DiscoveryService? _discovery;
   ControlServer? _control;
@@ -103,30 +166,34 @@ class _CameraHomePageState extends State<CameraHomePage> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            _buildPreview(),
-            const _PreviewShade(),
-            SafeArea(
-              minimum: const EdgeInsets.fromLTRB(18, 12, 18, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _TopBar(streaming: _camera.isStreaming),
-                  const Spacer(),
-                  _StatusPanel(
-                    status: _status,
-                    streaming: _camera.isStreaming,
-                    lens: _camera.lens,
-                    resolution: _camera.resolution.name,
-                  ),
-                ],
+    body: Stack(
+      fit: StackFit.expand,
+      children: [
+        _buildPreview(),
+        const _PreviewShade(),
+        SafeArea(
+          minimum: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _TopBar(
+                streaming: _camera.isStreaming,
+                orientation: widget.orientation,
+                onOrientationChanged: widget.onOrientationChanged,
               ),
-            ),
-          ],
+              const Spacer(),
+              _StatusPanel(
+                status: _status,
+                streaming: _camera.isStreaming,
+                lens: _camera.lens,
+                resolution: _camera.resolution.name,
+              ),
+            ],
+          ),
         ),
-      );
+      ],
+    ),
+  );
 
   Widget _buildPreview() {
     if (!_camera.isReady) {
@@ -156,61 +223,139 @@ class _PreviewShade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                const Color(0xff080a0c).withValues(alpha: 0.62),
-                Colors.transparent,
-                const Color(0xff080a0c).withValues(alpha: 0.82),
-              ],
-              stops: const [0, 0.38, 1],
-            ),
-          ),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xff080a0c).withValues(alpha: 0.62),
+            Colors.transparent,
+            const Color(0xff080a0c).withValues(alpha: 0.82),
+          ],
+          stops: const [0, 0.38, 1],
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.streaming});
+  const _TopBar({
+    required this.streaming,
+    required this.orientation,
+    required this.onOrientationChanged,
+  });
 
   final bool streaming;
+  final AppOrientation orientation;
+  final ValueChanged<AppOrientation> onOrientationChanged;
 
   @override
   Widget build(BuildContext context) => Row(
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: const BoxDecoration(color: Color(0xfff4f5f3), shape: BoxShape.circle),
-            child: const Icon(Icons.center_focus_strong_rounded, size: 18, color: Color(0xff111418)),
-          ),
-          const SizedBox(width: 10),
-          const Text('Ant Camera', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-          const Spacer(),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-            decoration: BoxDecoration(
-              color: const Color(0xff111418).withValues(alpha: 0.82),
-              borderRadius: BorderRadius.circular(99),
+    children: [
+      Container(
+        width: 30,
+        height: 30,
+        decoration: const BoxDecoration(
+          color: Color(0xfff4f5f3),
+          shape: BoxShape.circle,
+        ),
+        child: const Icon(
+          Icons.center_focus_strong_rounded,
+          size: 18,
+          color: Color(0xff111418),
+        ),
+      ),
+      const SizedBox(width: 10),
+      const Text(
+        'Ant Camera',
+        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      ),
+      const Spacer(),
+      _OrientationButton(
+        orientation: orientation,
+        onChanged: onOrientationChanged,
+      ),
+      const SizedBox(width: 8),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: const Color(0xff111418).withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              streaming ? Icons.circle : Icons.circle_outlined,
+              size: 10,
+              color: streaming
+                  ? const Color(0xff49c8b5)
+                  : const Color(0xffa4a9ad),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  streaming ? Icons.circle : Icons.circle_outlined,
-                  size: 10,
-                  color: streaming ? const Color(0xff49c8b5) : const Color(0xffa4a9ad),
-                ),
-                const SizedBox(width: 7),
-                Text(streaming ? '直播中' : '待机', style: const TextStyle(fontSize: 13)),
-              ],
+            const SizedBox(width: 7),
+            Text(
+              streaming ? '直播中' : '待机',
+              style: const TextStyle(fontSize: 13),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class _OrientationButton extends StatelessWidget {
+  const _OrientationButton({
+    required this.orientation,
+    required this.onChanged,
+  });
+
+  final AppOrientation orientation;
+  final ValueChanged<AppOrientation> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final isPortrait = orientation == AppOrientation.portrait;
+    final next = isPortrait
+        ? AppOrientation.landscape
+        : AppOrientation.portrait;
+    final label = isPortrait ? '竖屏' : '横屏';
+
+    return Tooltip(
+      message: isPortrait ? '切换为横屏' : '切换为竖屏',
+      child: Semantics(
+        button: true,
+        label: '$label模式，点击切换',
+        child: Material(
+          color: const Color(0xff111418).withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(99),
+          child: InkWell(
+            onTap: () => onChanged(next),
+            borderRadius: BorderRadius.circular(99),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    isPortrait
+                        ? Icons.stay_current_portrait_rounded
+                        : Icons.stay_current_landscape_rounded,
+                    size: 16,
+                    color: const Color(0xff49c8b5),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(label, style: const TextStyle(fontSize: 13)),
+                ],
+              ),
             ),
           ),
-        ],
-      );
+        ),
+      ),
+    );
+  }
 }
 
 class _StatusPanel extends StatelessWidget {
@@ -228,32 +373,38 @@ class _StatusPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 17),
-        decoration: BoxDecoration(
-          color: const Color(0xff111418).withValues(alpha: 0.94),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xff34393e)),
+    padding: const EdgeInsets.fromLTRB(18, 16, 18, 17),
+    decoration: BoxDecoration(
+      color: const Color(0xff111418).withValues(alpha: 0.94),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: const Color(0xff34393e)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          status,
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(status, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            Text(
-              '${lens == 'front' ? '前置镜头' : '后置镜头'}  ·  ${_resolutionLabel(resolution)}  ·  固定 1.0×',
-              style: const TextStyle(fontSize: 14, color: Color(0xffb4b9bd)),
-            ),
-            if (!streaming) ...[
-              const SizedBox(height: 5),
-              const Text('保持此页面开启，Windows 会自动发现本机。', style: TextStyle(fontSize: 13, color: Color(0xff868d92))),
-            ],
-          ],
+        const SizedBox(height: 8),
+        Text(
+          '${lens == 'front' ? '前置镜头' : '后置镜头'}  ·  ${_resolutionLabel(resolution)}  ·  固定 1.0×',
+          style: const TextStyle(fontSize: 14, color: Color(0xffb4b9bd)),
         ),
-      );
+        if (!streaming) ...[
+          const SizedBox(height: 5),
+          const Text(
+            '保持此页面开启，Windows 会自动发现本机。',
+            style: TextStyle(fontSize: 13, color: Color(0xff868d92)),
+          ),
+        ],
+      ],
+    ),
+  );
 
   static String _resolutionLabel(String value) => switch (value) {
-        'low' => '720p',
-        'max' => '4K',
-        _ => '1080p',
-      };
+    'low' => '720p',
+    'max' => '4K',
+    _ => '1080p',
+  };
 }
