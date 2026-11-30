@@ -186,6 +186,9 @@ class ControlServer {
         };
         await cameraService.setLens(lens);
         return cameraService.capabilities();
+      case CommandTypes.setMacro:
+        await cameraService.setMacroEnabled(payload['enabled'] == true);
+        return cameraService.capabilities();
       case CommandTypes.setResolution:
         final preset = payload['preset'] as String? ?? '';
         if (resolveResolutionPreset(preset) == null) {

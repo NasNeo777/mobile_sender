@@ -17,6 +17,8 @@ Android / iOS · Flutter · WebRTC · VP8
 
 ---
 
+> 配套项目：[Ant Camera · Windows 接收端](https://github.com/NasNeo777/windows_receiver) — 自动发现手机、接收实时画面、远程控制并接入 HALCON。
+
 Ant Camera 手机采集端负责调用手机摄像头，将实时画面通过局域网低延迟传送到 Windows。连接后，镜头、方向、分辨率、补光和拍照都可以由电脑统一控制，手机只需专注做好一件事：稳定地采集画面。
 
 它适合机器视觉取景、桌面俯拍、实验记录、零件检查、移动监控，以及任何需要把手机摄像头快速接入电脑的场景。

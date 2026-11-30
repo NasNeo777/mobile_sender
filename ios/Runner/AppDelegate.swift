@@ -108,9 +108,49 @@ enum AntCameraFormats {
       switch call.method {
       case "supportedResolutions":
         result(supportedResolutions())
+      case "cameraDevices":
+        result(cameraDevices())
       default:
         result(FlutterMethodNotImplemented)
       }
+    }
+  }
+
+  /// Camera IDs are the same AVCaptureDevice unique IDs consumed by
+  /// flutter_webrtc's getUserMedia deviceId constraint. A macro option is
+  /// offered only for an autofocus-capable ultra-wide camera.
+  private static func cameraDevices() -> [[String: Any]] {
+    let discovery = AVCaptureDevice.DiscoverySession(
+      deviceTypes: [
+        .builtInWideAngleCamera,
+        .builtInTelephotoCamera,
+        .builtInUltraWideCamera,
+        .builtInDualCamera,
+        .builtInDualWideCamera,
+        .builtInTripleCamera,
+      ],
+      mediaType: .video,
+      position: .unspecified
+    )
+    return discovery.devices.map { device in
+      let type: String
+      switch device.deviceType {
+      case .builtInUltraWideCamera: type = "ultraWide"
+      case .builtInTelephotoCamera: type = "telephoto"
+      case .builtInDualCamera: type = "dual"
+      case .builtInDualWideCamera: type = "dualWide"
+      case .builtInTripleCamera: type = "triple"
+      default: type = "wide"
+      }
+      return [
+        "id": device.uniqueID,
+        "label": device.localizedName,
+        "position": device.position == .front ? "front" : "back",
+        "type": type,
+        "supportsMacro": device.position == .back &&
+          device.deviceType == .builtInUltraWideCamera &&
+          device.isFocusModeSupported(.autoFocus),
+      ]
     }
   }
 

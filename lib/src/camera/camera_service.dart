@@ -159,6 +159,8 @@ class CameraService extends ChangeNotifier {
   String _resolution = '1080p';
   AppOrientation _orientation = AppOrientation.portrait;
   String _lens = 'back';
+  String _opticsMode = 'normal';
+  String? _macroDeviceId;
   String _flashMode = 'off';
   String? _error;
   bool _isStreaming = false;
@@ -174,6 +176,7 @@ class CameraService extends ChangeNotifier {
   String get resolution => _resolution;
   AppOrientation get orientation => _orientation;
   String get lens => _lens;
+  String get opticsMode => _opticsMode;
   String get flashMode => _flashMode;
   String? get error => _error;
   bool get isReady => _videoTrack != null;
@@ -206,6 +209,13 @@ class CameraService extends ChangeNotifier {
   /// camera does not have.
   Future<void> loadDeviceFormats() async {
     await loadDeviceResolutionPresets();
+    final devices = await CameraFormatsService.cameraDevices();
+    _macroDeviceId = null;
+    for (final device in devices) {
+      if (!device.supportsMacro) continue;
+      _macroDeviceId = device.id;
+      break;
+    }
     final wanted = resolveResolutionPreset(_resolution);
     if (wanted != null) return;
 
@@ -272,7 +282,10 @@ class CameraService extends ChangeNotifier {
       final stream = await navigator.mediaDevices.getUserMedia({
         'audio': false,
         'video': {
-          'facingMode': _lens == 'front' ? 'user' : 'environment',
+          if (_opticsMode == 'macro' && _macroDeviceId != null)
+            'deviceId': _macroDeviceId
+          else
+            'facingMode': _lens == 'front' ? 'user' : 'environment',
           'width': _preferredWidth,
           'height': _preferredHeight,
           'frameRate': 30,
@@ -429,13 +442,34 @@ class CameraService extends ChangeNotifier {
     if (lens != 'front' && lens != 'back') {
       throw ArgumentError.value(lens, 'lens', '镜头必须是 front 或 back');
     }
-    if (_lens == lens && isReady) return;
+    if (_lens == lens && _opticsMode == 'normal' && isReady) return;
+    if (_opticsMode == 'macro') {
+      await _queueCameraOperation(() async {
+        _lens = lens;
+        _opticsMode = 'normal';
+        await _openCamera();
+      });
+      return;
+    }
     final track = _requireTrack();
     await Helper.switchCamera(track);
     _lens = lens;
     if (!hasFlash) _flashMode = 'off';
     await _enforceFixedOptics(track);
     notifyListeners();
+  }
+
+  Future<void> setMacroEnabled(bool enabled) async {
+    if (enabled && _macroDeviceId == null) {
+      throw UnsupportedError('当前手机没有支持自动对焦的超广角微距镜头。');
+    }
+    await _queueCameraOperation(() async {
+      final wanted = enabled ? 'macro' : 'normal';
+      if (_opticsMode == wanted && isReady) return;
+      _lens = 'back';
+      _opticsMode = wanted;
+      await _openCamera();
+    });
   }
 
   Future<void> setResolution(String preset) async {
@@ -673,6 +707,8 @@ class CameraService extends ChangeNotifier {
         preset.name: {'width': preset.width, 'height': preset.height},
     },
     'activeLens': _lens,
+    'activeOpticsMode': _opticsMode,
+    'supportsMacro': _macroDeviceId != null,
     'activeResolution': _resolution,
     'activeOrientation': _orientation.name,
     'captureWidth': _captureWidth,
