@@ -21,6 +21,22 @@ class CameraFormat {
   int get hashCode => Object.hash(width, height);
 }
 
+class CameraDeviceDescriptor {
+  const CameraDeviceDescriptor({
+    required this.id,
+    required this.label,
+    required this.position,
+    required this.type,
+    required this.supportsMacro,
+  });
+
+  final String id;
+  final String label;
+  final String position;
+  final String type;
+  final bool supportsMacro;
+}
+
 /// Reads the capture sizes the device cameras support.
 ///
 /// flutter_webrtc does not expose the capture formats, so the sizes come
@@ -56,6 +72,31 @@ class CameraFormatsService {
       return const [];
     } on MissingPluginException {
       // The native side is not there, for example in a test.
+      return const [];
+    }
+  }
+
+  static Future<List<CameraDeviceDescriptor>> cameraDevices() async {
+    if (kIsWeb) return const [];
+    try {
+      final response = await _channel.invokeMethod<List<Object?>>(
+        'cameraDevices',
+      );
+      if (response == null) return const [];
+      return [
+        for (final item in response)
+          if (item is Map && (item['id'] as String? ?? '').isNotEmpty)
+            CameraDeviceDescriptor(
+              id: item['id'] as String,
+              label: item['label'] as String? ?? '',
+              position: item['position'] as String? ?? 'back',
+              type: item['type'] as String? ?? 'wide',
+              supportsMacro: item['supportsMacro'] == true,
+            ),
+      ];
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
       return const [];
     }
   }
