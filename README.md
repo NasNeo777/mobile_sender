@@ -8,7 +8,7 @@
 
 Android / iOS · Flutter · WebRTC · VP8
 
-![Version](https://img.shields.io/badge/version-1.0.0-2bb7a9?style=flat-square)
+![Version](https://img.shields.io/badge/version-2.0.0-2bb7a9?style=flat-square)
 ![Flutter](https://img.shields.io/badge/Flutter-stable-55c5f1?style=flat-square&logo=flutter&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Android%20%7C%20iOS-181b20?style=flat-square)
 ![Protocol](https://img.shields.io/badge/protocol-1.0-2bb7a9?style=flat-square)

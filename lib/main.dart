@@ -24,7 +24,7 @@ Future<void> main() async {
   runApp(AntCameraApp(initialOrientation: orientation));
 }
 
-String appVersion = '1.0.0';
+String appVersion = '2.0.0';
 
 const _orientationPreferenceKey = 'app_orientation';
 
