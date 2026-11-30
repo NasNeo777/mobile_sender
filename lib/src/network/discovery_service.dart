@@ -60,6 +60,18 @@ class DiscoveryService {
       reusePort: !Platform.isWindows,
     );
     socket.broadcastEnabled = true;
+    final multicastGroup = InternetAddress(discoveryMulticastAddress);
+    for (final interface in await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+      includeLoopback: false,
+    )) {
+      try {
+        socket.joinMulticast(multicastGroup, interface);
+      } on Object {
+        // A VPN or virtual adapter may reject multicast. Other interfaces and
+        // unicast discovery remain available.
+      }
+    }
     _socket = socket;
     _subscription = socket.listen((event) {
       if (event != RawSocketEvent.read) return;

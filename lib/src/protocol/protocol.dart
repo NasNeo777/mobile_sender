@@ -1,5 +1,6 @@
 const String protocolVersion = '1.0';
 const int discoveryPort = 45888;
+const String discoveryMulticastAddress = '224.0.0.167';
 const int controlPort = 45889;
 
 abstract final class CommandTypes {
